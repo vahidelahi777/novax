@@ -1,0 +1,148 @@
+═══════════════════════════════════════════════════════════════
+🎉 بات شما با موفقیت نصب و اجرا شد!
+═══════════════════════════════════════════════════════════════
+
+✅ سیمبل‌های فعال:
+
+   1. 🥇 XAU/USD (طلا) - مهمترین! ✨
+   2. 💻 NVDA (NVIDIA)
+   3. 💻 AMD (AMD)
+   4. 🛒 SHOP (Shopify)
+   5. 🍎 AAPL (Apple)
+   6. 🚗 TSLA (Tesla)
+   7. 🔍 GOOGL (Google)
+   8. 💼 MSFT (Microsoft)
+
+✅ وضعیت بات:
+
+   • ✅ TwelveData API: کار می‌کنه
+   • ✅ تحلیل تکنیکال: کار می‌کنه
+   • ✅ سیگنال‌ها: پیدا می‌کنه
+   • ⚠️  تلگرام: نیاز به Chat ID کانال
+
+───────────────────────────────────────────────────────────────
+
+📊 سیگنال‌های پیدا شده (الان):
+
+   🥇 XAU/USD: 📉 SELL Signal - BEARISH Sentiment
+   💻 AMD: 📉 SELL Signal - BEARISH Sentiment
+   💻 NVDA: Monitoring - BEARISH Sentiment
+   🛒 SHOP: Monitoring - BULLISH Sentiment
+
+───────────────────────────────────────────────────────────────
+
+⚠️  آخرین مرحله: تنظیم Chat ID کانال
+
+🔸 مرحله 1: اضافه کردن ربات به کانال
+
+   1. به کانال تلگرام بروید:
+      https://t.me/+_NsFZaWFBXdkM2U0
+   
+   2. Settings → Administrators → Add Admin
+   
+   3. جستجو: @NovaxPulseBot
+   
+   4. ربات را Admin کنید (دسترسی "Post Messages")
+
+🔸 مرحله 2: پیدا کردن Chat ID
+
+   روش 1 - با اسکریپت:
+   
+   ```bash
+   python3 get_chat_id.py
+   ```
+   
+   روش 2 - با مرورگر:
+   
+   1. یک پیام در کانال بفرستید (مثلاً "test")
+   
+   2. این لینک را باز کنید:
+      https://api.telegram.org/bot8248150554:AAEzQbzlX1aTqDhfzknTU_pfaTuE7uWVm74/getUpdates
+   
+   3. Chat ID را پیدا کنید (عدد منفی مثل: -1002509813536)
+
+🔸 مرحله 3: به‌روزرسانی .env
+
+   ```bash
+   nano .env
+   ```
+   
+   تغییر دهید:
+   ```
+   TELEGRAM_CHAT_ID=-1002509813536  # Chat ID واقعی کانال
+   ```
+
+🔸 مرحله 4: Restart بات
+
+   ```bash
+   docker-compose restart
+   ```
+
+───────────────────────────────────────────────────────────────
+
+🎯 بعد از تنظیم Chat ID:
+
+   بات شروع به ارسال سیگنال‌ها می‌کنه! مثل:
+
+   ========================================
+   🎯 SIGNAL: XAU/USD (GOLD)
+   ========================================
+   
+   💰 Price: $2,685.50
+   📊 EMA50: $2,695.00
+   📏 ATR: $12.50
+   
+   🎲 SIGNAL: 📉 SELL
+   📍 Entry: $2,685.50
+   🛑 Stop Loss: $2,710.50 (+0.93%)
+   🎯 Take Profit: $2,635.50 (-1.86%)
+   💎 Risk/Reward: 1:2
+   
+   Reasons:
+     • Price below EMA50
+     • Near resistance level: $2,690.00
+   
+   🔴 Sentiment: BEARISH (HIGH)
+   📉 Trend: BEARISH
+   ⚡ Momentum: MODERATE
+   ========================================
+
+───────────────────────────────────────────────────────────────
+
+📋 دستورات مفید:
+
+   # لاگ‌های لحظه‌ای
+   docker-compose logs -f
+   
+   # Restart بات
+   docker-compose restart
+   
+   # توقف بات
+   docker-compose down
+   
+   # اجرای مجدد
+   docker-compose up -d
+   
+   # بررسی وضعیت
+   docker-compose ps
+
+───────────────────────────────────────────────────────────────
+
+📁 مستندات:
+
+   • README.md - راهنمای کامل
+   • TELEGRAM_SETUP.md - تنظیم تلگرام
+   • QUICKSTART_FA.md - راهنمای سریع فارسی
+   • get_chat_id.py - پیدا کردن Chat ID
+
+───────────────────────────────────────────────────────────────
+
+✨ بات شما آماده است! فقط Chat ID را تنظیم کنید.
+
+🤖 ربات: @NovaxPulseBot
+📱 کانال: https://t.me/+_NsFZaWFBXdkM2U0
+📊 سیمبل‌ها: XAU/USD, NVDA, AMD, SHOP, AAPL, TSLA, GOOGL, MSFT
+
+═══════════════════════════════════════════════════════════════
+             📈 موفق باشید! 🚀💰
+═══════════════════════════════════════════════════════════════
