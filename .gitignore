@@ -26,9 +26,9 @@ pip-wheel-metadata/
 MANIFEST
 
 # Environment variables
-.env
-*.env
-!.env.example
+#.env
+#*.env
+#!.env.example
 
 # Data and models
 data/*
