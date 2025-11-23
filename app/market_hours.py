@@ -152,7 +152,8 @@ class MarketHours:
             'is_open': False,
             'reason': '',
             'current_time_et': now_et.strftime('%Y-%m-%d %H:%M:%S %Z'),
-            'weekday': now_et.strftime('%A')
+            'weekday': now_et.strftime('%A'),
+            'session': None
         }
         
         # Gold / Precious metals
@@ -160,7 +161,18 @@ class MarketHours:
             result['market_type'] = 'Gold/Forex'
             result['is_open'] = MarketHours.is_gold_market_open()
             if result['is_open']:
-                result['reason'] = 'Gold market open (London/NY session)'
+                # Determine session label
+                hour = now_et.hour
+                if 8 <= hour < 12:
+                    session = 'Overlap (London + New York)'
+                elif 3 <= hour < 12:
+                    session = 'London'
+                elif 8 <= hour < 17:
+                    session = 'New York'
+                else:
+                    session = 'Extended (24/5)'
+                result['session'] = session
+                result['reason'] = f'Gold market open ({session} session)'
             else:
                 result['reason'] = 'Gold market closed (outside trading sessions or weekend)'
         
@@ -169,7 +181,8 @@ class MarketHours:
             result['market_type'] = 'Cryptocurrency'
             result['is_open'] = MarketHours.is_crypto_market_open()
             if result['is_open']:
-                result['reason'] = 'Crypto market active (peak hours)'
+                result['session'] = 'US Peak Hours'
+                result['reason'] = 'Crypto market active (US peak hours)'
             else:
                 result['reason'] = 'Crypto market quiet (weekend or off-hours)'
         
@@ -178,7 +191,8 @@ class MarketHours:
             result['market_type'] = 'Stock'
             result['is_open'] = MarketHours.is_stock_market_open()
             if result['is_open']:
-                result['reason'] = 'Stock market open (NYSE/NASDAQ hours)'
+                result['session'] = 'New York (Regular Hours)'
+                result['reason'] = 'Stock market open (NYSE/NASDAQ regular hours)'
             else:
                 result['reason'] = 'Stock market closed (outside trading hours or weekend)'
         

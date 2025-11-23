@@ -118,17 +118,17 @@ python -m app.main
 Edit in `.env`:
 
 ```bash
-SYMBOLS=BTC/USD,ETH/USD,AAPL,TSLA,GOOGL
+SYMBOLS=NVDA,SHOP,AMD,XAU/USD,BTC/USD
 ```
 
 ### Analysis Interval
 
 ```bash
-# Time interval for candlestick data
-TIME_INTERVAL=15min  # Options: 1min, 5min, 15min, 30min, 1h, 4h, 1day
+# Time interval for candlestick data (TwelveData)
+TIMEFRAME=5min  # Options: 1min, 5min, 15min, 30min, 1h, 4h, 1day
 
 # How often to run analysis (minutes)
-ANALYSIS_INTERVAL=15
+ANALYSIS_INTERVAL=5
 ```
 
 ### Bot Mode
@@ -308,6 +308,25 @@ TwelveData free tier has limits:
 - 800 API calls/day
 
 Adjust `ANALYSIS_INTERVAL` accordingly.
+
+Production-safe defaults are enabled to help stay under the daily cap:
+
+```bash
+# Auto-increase analysis cadence to keep daily requests under TD_DAILY_LIMIT
+AUTO_ADJUST_INTERVAL=true
+TD_DAILY_LIMIT=800
+TD_TARGET_UTILIZATION=0.85
+
+# Align to bar close so analysis runs right after new candles finalize
+ALIGN_TO_BAR=true
+
+# Save one API request during startup test
+SKIP_PRICE_TEST=true
+
+# Limit parallel analyses to respect minute-level limits
+CONCURRENCY=1
+REQUEST_DELAY_SECONDS=2
+```
 
 ### Insufficient Data
 

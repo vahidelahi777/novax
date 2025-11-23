@@ -9,6 +9,7 @@ import sys
 from datetime import datetime
 from typing import List, Dict
 import time
+import math
 
 from app.cache import MarketDataCache
 from app.config import APIConfig, RedisConfig, TelegramConfig
@@ -100,11 +101,16 @@ class TradingBot:
             logger.error("Telegram connection failed")
             return False
         
-        # Test TwelveData
-        test_price = self.market_data.get_latest_price("AAPL")
-        if not test_price:
-            logger.error("TwelveData connection failed")
-            return False
+        # Test TwelveData (optionally skip to save requests)
+        import os
+        skip_price_test = os.getenv("SKIP_PRICE_TEST", "true").strip().lower() not in {"false", "0", "no"}
+        if skip_price_test:
+            logger.info("Skipping TwelveData price test to conserve request quota (SKIP_PRICE_TEST=true)")
+        else:
+            test_price = self.market_data.get_latest_price("AAPL")
+            if not test_price:
+                logger.error("TwelveData connection failed")
+                return False
         
         logger.info("✅ All connections successful")
         return True
@@ -131,6 +137,8 @@ class TradingBot:
                 return True  # Not an error, just market closed
             
             logger.info(f"✅ {symbol} market is open: {market_status['reason']}")
+            if market_status.get('session'):
+                logger.info(f"   Session: {market_status['session']}")
             logger.info(f"📊 Analyzing {symbol}...")
             
             # Fetch market data
@@ -179,13 +187,27 @@ class TradingBot:
         logger.info(f"{'='*50}")
         
         results = []
-        
-        for symbol in self.symbols:
-            result = await self.analyze_and_notify(symbol)
-            results.append((symbol, result))
-            
-            # Rate limiting - avoid hitting API limits
-            await asyncio.sleep(2)
+
+        import os
+        concurrency = int(os.getenv("CONCURRENCY", "1"))
+        request_delay = float(os.getenv("REQUEST_DELAY_SECONDS", "2"))
+
+        if concurrency > 1:
+            # Limited concurrency to reduce cycle time while respecting rate limits
+            sem = asyncio.Semaphore(concurrency)
+
+            async def _task(sym: str):
+                async with sem:
+                    return sym, await self.analyze_and_notify(sym)
+
+            tasks = [asyncio.create_task(_task(s)) for s in self.symbols]
+            results = await asyncio.gather(*tasks)
+        else:
+            for symbol in self.symbols:
+                ok = await self.analyze_and_notify(symbol)
+                results.append((symbol, ok))
+                # Rate limiting - avoid hitting API limits
+                await asyncio.sleep(request_delay)
         
         # Summary
         successful = sum(1 for _, r in results if r)
@@ -217,9 +239,17 @@ class TradingBot:
             while self.running:
                 await self.run_analysis_cycle()
                 
-                # Wait for next cycle
-                logger.info(f"Waiting {interval_minutes} minutes until next analysis...")
-                await asyncio.sleep(interval_minutes * 60)
+                # Wait for next cycle, with optional alignment to bar boundary
+                import os
+                align = os.getenv("ALIGN_TO_BAR", "true").strip().lower() not in {"false","0","no"}
+                if align:
+                    # Determine seconds to next multiple of interval
+                    seconds = max(5, (interval_minutes * 60) - (time.time() % (interval_minutes * 60)))
+                    logger.info(f"Waiting {int(seconds)}s until next {interval_minutes}-minute bar closes...")
+                    await asyncio.sleep(seconds)
+                else:
+                    logger.info(f"Waiting {interval_minutes} minutes until next analysis...")
+                    await asyncio.sleep(interval_minutes * 60)
                 
         except KeyboardInterrupt:
             logger.info("Received shutdown signal")
@@ -246,16 +276,64 @@ async def main():
     logger.info("")
     
     # Define symbols to track
-    # You can customize this list or set via SYMBOLS env variable
-    # For free plan: Only 2 symbols to avoid API limits
-    symbols = [
+    # Default set tuned per request; can be overridden via SYMBOLS env (comma-separated)
+    # Example: SYMBOLS="NVDA,SHOP,AMD,XAU/USD,BTC/USD"
+    default_symbols = [
+        "NVDA",      # NVIDIA (NYSE/NASDAQ)
+        "SHOP",      # Shopify (NYSE)
+        "AMD",       # Advanced Micro Devices (NASDAQ)
         "XAU/USD",   # Gold (طلا) 🥇
         "BTC/USD",   # Bitcoin (بیت کوین) ₿
     ]
+
+    import os
+    env_symbols = os.getenv("SYMBOLS", "").strip()
+    if env_symbols:
+        # Support both commas and whitespace separation
+        parts = [p.strip() for p in env_symbols.replace("\n", ",").replace(" ",",").split(",") if p.strip()]
+        symbols = parts if parts else default_symbols
+    else:
+        symbols = default_symbols
     
+    # Helper: parse timeframe string to minutes (e.g., '5min'->5, '1h'->60)
+    def _parse_timeframe_minutes(tf: str) -> int:
+        tf = tf.strip().lower()
+        if tf.endswith('min'):
+            try:
+                return int(''.join(ch for ch in tf if ch.isdigit()))
+            except ValueError:
+                return 5
+        if tf.endswith('h'):
+            try:
+                return int(''.join(ch for ch in tf if ch.isdigit())) * 60
+            except ValueError:
+                return 60
+        if tf.endswith('d'):
+            try:
+                return int(''.join(ch for ch in tf if ch.isdigit())) * 1440
+            except ValueError:
+                return 1440
+        # default fallback
+        try:
+            return int(tf)
+        except Exception:
+            return 5
+
+    # Helper: compute minimum interval minutes to stay under TD limit
+    def _min_interval_for_limit(symbol_count: int, daily_limit: int, utilization: float) -> int:
+        if symbol_count <= 0 or daily_limit <= 0:
+            return 5
+        effective_cap = max(1, int(daily_limit * max(0.1, min(utilization, 1.0))))
+        # requests per day ~ (1440 / interval) * symbol_count
+        # -> interval >= (1440 * symbol_count) / effective_cap
+        required = math.ceil((1440 * symbol_count) / effective_cap)
+        return max(1, required)
+
     # Initialize bot
     try:
-        bot = TradingBot(symbols=symbols, interval="15min")
+        # Timeframe for data fetch (TwelveData intervals). Default to 5min as requested.
+        timeframe = os.getenv("TIMEFRAME", "5min").strip()
+        bot = TradingBot(symbols=symbols, interval=timeframe)
         
         # Test connections
         if not await bot.test_connections():
@@ -263,14 +341,34 @@ async def main():
             return
         
         # Choose mode
-        import os
         mode = os.getenv("BOT_MODE", "continuous").lower()
         
         if mode == "once":
             await bot.run_once()
         else:
-            # Run continuously (every 30 minutes by default for free plan)
-            analysis_interval = int(os.getenv("ANALYSIS_INTERVAL", "30"))
+            # Run continuously (default 5 minutes per request; can override with ANALYSIS_INTERVAL)
+            analysis_interval = int(os.getenv("ANALYSIS_INTERVAL", "5"))
+
+            # Rate guard: auto-adjust interval to respect TwelveData daily limits
+            auto_adjust = os.getenv("AUTO_ADJUST_INTERVAL", "true").strip().lower() not in {"false","0","no"}
+            td_daily_limit = int(os.getenv("TD_DAILY_LIMIT", "800"))
+            td_target_util = float(os.getenv("TD_TARGET_UTILIZATION", "0.85"))
+
+            # Ensure not faster than timeframe bars
+            tf_minutes = _parse_timeframe_minutes(timeframe)
+            if analysis_interval < tf_minutes:
+                logger.info(f"Adjusting ANALYSIS_INTERVAL from {analysis_interval} to timeframe boundary {tf_minutes} minutes")
+                analysis_interval = tf_minutes
+
+            if auto_adjust:
+                min_needed = _min_interval_for_limit(len(symbols), td_daily_limit, td_target_util)
+                if analysis_interval < min_needed:
+                    logger.info(
+                        "Rate guard: increasing ANALYSIS_INTERVAL from %d to %d minutes to stay under ~%d/day (utilization %.0f%%, symbols=%d)",
+                        analysis_interval, min_needed, td_daily_limit, td_target_util*100, len(symbols)
+                    )
+                    analysis_interval = min_needed
+
             await bot.run_continuous(interval_minutes=analysis_interval)
             
     except Exception as e:
