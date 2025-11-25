@@ -258,6 +258,7 @@ class SignalGenerator:
         sentiment: Dict,
         poc_price: Optional[float],
     ) -> Dict:
+        logger = logging.getLogger(__name__)
         """
         Construct a trading signal block using robust logic.
         Returns a dict with keys:
@@ -281,16 +282,19 @@ class SignalGenerator:
         }
 
         if atr_value <= 0:
+            logger.debug(f"{symbol}: ATR value invalid or zero: {atr_value}")
             return {**empty_signal, "reason": "INVALID_ATR"}
 
         # --- Check sentiment strength ---
         confidence = sentiment.get("confidence", "LOW")
         if confidence == "LOW":
+            logger.debug(f"{symbol}: Confidence too low: {confidence}")
             return {**empty_signal, "reason": "LOW_CONFIDENCE"}
 
         # --- Determine directional bias ---
         bias = trend_info["bias"]
         if bias not in ("BULLISH", "BEARISH"):
+            logger.debug(f"{symbol}: No clear trend: {bias}")
             return {**empty_signal, "reason": "NO_CLEAR_TREND"}
 
         # Find nearest structure levels
@@ -299,6 +303,7 @@ class SignalGenerator:
 
         # Basic sanity: if we have no structure, skip
         if nearest_support is None and nearest_resistance is None:
+            logger.debug(f"{symbol}: No structure levels found. Support: {support_levels}, Resistance: {resistance_levels}")
             return {**empty_signal, "reason": "NO_STRUCTURE_LEVELS"}
 
         # --- Volume Profile (optional filter) ---
@@ -306,16 +311,19 @@ class SignalGenerator:
         if poc_price is not None:
             distance_to_poc = abs(current_price - poc_price)
             if distance_to_poc < atr_value * 0.3:
+                logger.debug(f"{symbol}: Too close to POC. Price: {current_price}, POC: {poc_price}, ATR: {atr_value}")
                 return {**empty_signal, "reason": "TOO_CLOSE_TO_POC"}
 
         # --- Build directional setup ---
         if bias == "BULLISH":
             signal_type: SignalSide = "LONG"
             if nearest_support is None:
+                logger.debug(f"{symbol}: No support for LONG. Support levels: {support_levels}")
                 return {**empty_signal, "reason": "NO_SUPPORT_FOR_LONG"}
 
             # Entry: نزدیک حمایت، اگر فعلاً بالای آن هستیم
             if current_price < nearest_support:
+                logger.debug(f"{symbol}: Price below support for LONG. Price: {current_price}, Support: {nearest_support}")
                 return {**empty_signal, "reason": "PRICE_BELOW_SUPPORT_FOR_LONG"}
 
             entry_price = current_price
@@ -326,9 +334,11 @@ class SignalGenerator:
         else:  # BEARISH
             signal_type = "SHORT"
             if nearest_resistance is None:
+                logger.debug(f"{symbol}: No resistance for SHORT. Resistance levels: {resistance_levels}")
                 return {**empty_signal, "reason": "NO_RESISTANCE_FOR_SHORT"}
 
             if current_price > nearest_resistance:
+                logger.debug(f"{symbol}: Price above resistance for SHORT. Price: {current_price}, Resistance: {nearest_resistance}")
                 return {**empty_signal, "reason": "PRICE_ABOVE_RESISTANCE_FOR_SHORT"}
 
             entry_price = current_price
@@ -357,10 +367,12 @@ class SignalGenerator:
         risk = abs(entry_price - sl)
         reward = abs(tp1 - entry_price)
         if risk <= 0:
+            logger.debug(f"{symbol}: Invalid risk calculation. Entry: {entry_price}, SL: {sl}")
             return {**empty_signal, "reason": "INVALID_RISK"}
 
         rr = reward / risk
         if rr < cfg.min_rr:
+            logger.debug(f"{symbol}: RR too low. RR: {rr:.2f}, Min RR: {cfg.min_rr}")
             return {**empty_signal, "reason": f"RR_TOO_LOW_{rr:.2f}"}
 
         reason = f"{signal_type}_SETUP_{bias}_CONF_{confidence}"
