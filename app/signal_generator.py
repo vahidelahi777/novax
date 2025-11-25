@@ -65,6 +65,16 @@ class SignalGenerator:
             df_local = df.copy()
             df_local.columns = df_local.columns.str.lower()
 
+            required_columns = {"open", "high", "low", "close"}
+            missing_columns = required_columns.difference(df_local.columns)
+            if missing_columns:
+                logger.error(
+                    "%s missing required columns: %s",
+                    symbol,
+                    ", ".join(sorted(missing_columns)),
+                )
+                return None
+
             if "volume" not in df_local.columns:
                 logger.warning("%s has no volume data, using dummy volume", symbol)
                 df_local["volume"] = 1_000_000  # dummy volume
@@ -82,7 +92,8 @@ class SignalGenerator:
             support_levels, resistance_levels = self.indicators.find_support_resistance(
                 high, low, close
             )
-            volume_profile = self.indicators.calculate_volume_profile(volume, close)
+            volume_profile_df = self.indicators.calculate_volume_profile(volume, close)
+            volume_profile_summary = self._summarize_volume_profile(volume_profile_df)
 
             current_price = float(close.iloc[-1])
             current_ema_50 = float(ema_50.iloc[-1])
@@ -92,7 +103,11 @@ class SignalGenerator:
             # --- Sentiment & Trend ---
             trend_label = self.sentiment_analyzer.analyze_trend(close, ema_20, ema_50)
             momentum = self.sentiment_analyzer.calculate_momentum(close)
-            sentiment = self.sentiment_analyzer.overall_sentiment(close, ema_50, volume)
+            sentiment_raw = self.sentiment_analyzer.overall_sentiment(close, ema_50, volume)
+            confidence_label = self._normalize_confidence_label(
+                sentiment_raw.get("confidence")
+            )
+            sentiment = {**sentiment_raw, "confidence": confidence_label}
 
             # --- Trend structure object ---
             trend_info = self._build_trend_info(
@@ -108,7 +123,7 @@ class SignalGenerator:
                 resistance_levels=resistance_levels,
                 trend_info=trend_info,
                 sentiment=sentiment,
-                volume_profile=volume_profile,
+                poc_price=volume_profile_summary["poc"],
             )
 
             # Compile analysis dictionary
@@ -139,6 +154,7 @@ class SignalGenerator:
                     "ema20_above_ema50": current_ema_20 > current_ema_50,
                     "volume_increasing": sentiment["volume_increasing"],
                 },
+                "volume_profile": volume_profile_summary,
             }
 
             logger.info(
@@ -181,6 +197,56 @@ class SignalGenerator:
             "ema20_above_ema50": ema20 > ema50,
         }
 
+    @staticmethod
+    def _summarize_volume_profile(
+        volume_profile: Optional[pd.DataFrame],
+        top_n: int = 3,
+    ) -> Dict:
+        summary = {"poc": None, "levels": []}
+
+        if volume_profile is None or volume_profile.empty:
+            return summary
+
+        levels: List[Dict[str, float | str]] = []
+        for bucket, vol in volume_profile["volume"].items():
+            if isinstance(bucket, pd.Interval):
+                midpoint = float((bucket.left + bucket.right) / 2)
+                label = f"{bucket.left:.2f}-{bucket.right:.2f}"
+            else:
+                midpoint = float(bucket)
+                label = f"{midpoint:.2f}"
+
+            levels.append(
+                {
+                    "range": label,
+                    "price": midpoint,
+                    "volume": float(vol),
+                }
+            )
+
+            if len(levels) >= top_n:
+                break
+
+        if levels:
+            summary["poc"] = levels[0]["price"]
+
+        summary["levels"] = levels
+        return summary
+
+    @staticmethod
+    def _normalize_confidence_label(confidence: Optional[str]) -> str:
+        if not confidence:
+            return "LOW"
+
+        normalized = confidence.strip().upper()
+        mapping = {"MODERATE": "MEDIUM"}
+        normalized = mapping.get(normalized, normalized)
+
+        if normalized not in {"LOW", "MEDIUM", "HIGH"}:
+            return "LOW"
+
+        return normalized
+
     def _build_trading_signal(
         self,
         symbol: str,
@@ -190,7 +256,7 @@ class SignalGenerator:
         resistance_levels: List[float],
         trend_info: Dict,
         sentiment: Dict,
-        volume_profile: Dict,
+        poc_price: Optional[float],
     ) -> Dict:
         """
         Construct a trading signal block using robust logic.
@@ -236,10 +302,9 @@ class SignalGenerator:
             return {**empty_signal, "reason": "NO_STRUCTURE_LEVELS"}
 
         # --- Volume Profile (optional filter) ---
-        poc = volume_profile.get("poc") if isinstance(volume_profile, dict) else None
         # اگر POC خیلی نزدیک و در خلاف جهت ریسک باشد، ترید را رد کن
-        if poc is not None:
-            distance_to_poc = abs(current_price - poc)
+        if poc_price is not None:
+            distance_to_poc = abs(current_price - poc_price)
             if distance_to_poc < atr_value * 0.3:
                 return {**empty_signal, "reason": "TOO_CLOSE_TO_POC"}
 
