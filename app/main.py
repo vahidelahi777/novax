@@ -6,6 +6,7 @@ Orchestrates data fetching, analysis, and signal generation
 import asyncio
 import logging
 import sys
+from app.signal_logger import SignalLogger
 from datetime import datetime
 from typing import List, Dict
 import time
@@ -17,6 +18,7 @@ from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
 from app.market_hours import MarketHours
+from app.signal_logger import SignalLogger
 
 # Configure logging
 logging.basicConfig(
@@ -32,6 +34,21 @@ logger = logging.getLogger(__name__)
 
 
 class TradingBot:
+    async def run_daily_journal_job(self):
+        """
+        Run daily outcome check, archive, and journal reporting as an internal job.
+        Can be scheduled from within the app (e.g., with asyncio or APScheduler).
+        """
+        from app.outcome_monitor import OutcomeMonitor
+        from app.journal_reporter import JournalReporter
+        outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key)
+        journal = JournalReporter(self.signal_logger, self.telegram)
+        # 1. Check outcomes for all signals
+        outcome_monitor.check_outcomes()
+        # 2. Archive signals to SQLite
+        self.signal_logger.archive_to_sqlite()
+        # 3. Send daily journal
+        await journal.send_daily_journal()
     """Main trading bot orchestrator"""
     
     def __init__(self, symbols: List[str], interval: str = "15min"):
@@ -68,6 +85,11 @@ class TradingBot:
         self.telegram = TelegramNotifier(
             self.telegram_config.bot_token,
             self.telegram_config.chat_id
+        )
+        self.signal_logger = SignalLogger(
+            redis_host=self.redis_config.host,
+            redis_port=self.redis_config.port,
+            redis_db=self.redis_config.db
         )
         
         self.symbols = symbols
@@ -164,12 +186,23 @@ class TradingBot:
                 # Generate and send message
                 message = self.signal_generator.generate_signal_message(analysis)
                 success = await self.telegram.send_signal(message)
-                
+                # Log signal if sent
                 if success:
                     logger.info(f"✅ Signal sent for {symbol}: {analysis['signal']['type']}")
+                    # Prepare signal log dict
+                    signal_log = {
+                        'symbol': symbol,
+                        'entry_time': datetime.now().isoformat(),
+                        'entry_price': analysis['price']['current'],
+                        'stop_loss': analysis['signal'].get('stop_loss'),
+                        'target1': analysis['signal'].get('target1'),
+                        'target2': analysis['signal'].get('target2'),
+                        'signal_type': analysis['signal'].get('type'),
+                        'confidence': analysis['sentiment'].get('confidence'),
+                    }
+                    self.signal_logger.log_signal(signal_log)
                 else:
                     logger.error(f"Failed to send signal for {symbol}")
-                
                 return success
             else:
                 logger.info(f"No actionable signal for {symbol}")
@@ -380,6 +413,16 @@ if __name__ == "__main__":
     # Create logs directory if it doesn't exist
     import os
     os.makedirs("logs", exist_ok=True)
-    
-    # Run the bot
-    asyncio.run(main())
+
+    async def main_with_scheduler():
+        bot = TradingBot(symbols=["XAU/USD"], interval="5min")
+        from app.scheduler import AsyncDailyScheduler
+        async def daily_job():
+            await bot.run_daily_journal_job()
+        scheduler = AsyncDailyScheduler(daily_job, hour=23, minute=0)
+        await asyncio.gather(
+            bot.run_continuous(interval_minutes=5),
+            scheduler.start()
+        )
+
+    asyncio.run(main_with_scheduler())
