@@ -89,6 +89,15 @@ class TradingBot:
             password=self.postgres_config.password,
         )
 
+        # Redis cache
+        self.cache = MarketDataCache(
+            host=self.redis_config.host,
+            port=self.redis_config.port,
+            db=self.redis_config.db,
+            password=self.redis_config.password,
+            enabled=self.redis_config.enabled,
+        )
+
         # Market data fetcher
         self.market_data = MarketDataFetcher(
             self.api_config.twelve_data_api_key,
