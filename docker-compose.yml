@@ -5,49 +5,34 @@ services:
     image: redis:7-alpine
     container_name: novax-redis
     restart: unless-stopped
+    ports:
+      - "6379:6379"
     volumes:
-      - redis-data:/data
-    networks:
-      - novax-network
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
-  novax:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: novax-trading-bot
-    depends_on:
-      - redis
+  bot:
+    build: .
+    container_name: novax-bot
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
     env_file:
       - .env
-    environment:
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_DB: 0
-      REDIS_ENABLED: "true"
     volumes:
+      - ./logs:/app/logs
       - ./data:/app/data
       - ./models:/app/models
-      - ./logs:/app/logs
-    networks:
-      - novax-network
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
-
-networks:
-  novax-network:
-    driver: bridge
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    command: ["python", "-m", "app.main"]
 
 volumes:
-  redis-data:
+  redis_data:

@@ -8,7 +8,6 @@ import logging
 import sys
 from datetime import datetime
 import time
-import math
 import os
 
 from app.signal_logger import SignalLogger
@@ -18,8 +17,6 @@ from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
 from app.market_hours import MarketHours
-
-# Scheduler
 from app.scheduler import AsyncDailyScheduler
 
 # Configure logging
@@ -97,10 +94,11 @@ class TradingBot:
         # Signal generator (your PRO version)
         self.signal_generator = SignalGenerator()
 
-        # Telegram notifier
+        # Telegram notifier (supports separate startup channel)
         self.telegram = TelegramNotifier(
             self.telegram_config.bot_token,
             self.telegram_config.chat_id,
+            startup_chat_id=self.telegram_config.startup_chat_id,
         )
 
         # Signal logger (Redis + SQLite)
@@ -115,7 +113,7 @@ class TradingBot:
         self.running = False
 
         logger.info(f"Trading bot initialized for: {symbols}")
-        logger.info(f"Timeframe: {self.interval}")
+        logger.info(f"Timeframe: {interval}")
 
     # ------------------------------------------------------
     async def test_connections(self):
@@ -187,7 +185,8 @@ class TradingBot:
         logger.info("🔄 Starting analysis cycle...")
 
         results = []
-        sem = asyncio.Semaphore(int(os.getenv("CONCURRENCY", "1")))
+        concurrency = int(os.getenv("CONCURRENCY", "1"))
+        sem = asyncio.Semaphore(concurrency)
 
         async def task(sym):
             async with sem:
@@ -203,10 +202,17 @@ class TradingBot:
     async def run_continuous(self, interval_minutes=5):
         self.running = True
 
-        # startup message
-        await self.telegram.send_message(
-            f"🤖 NOVAX Bot Started\nSymbols: {', '.join(self.symbols)}\nInterval: {self.interval}"
+        # startup message → goes to startup channel if set
+        await self.telegram.send_startup(
+            f"🤖 **NOVAX Bot Started**\n\n"
+            f"📊 Symbols: {', '.join(self.symbols)}\n"
+            f"⏰ Interval: {self.interval}\n"
+            f"🔄 Analysis every: {interval_minutes} minutes\n"
+            f"🎯 Indicators: EMA50, SR Boxes, VP Right, ATR, SL%, Sentiment\n\n"
+            f"Bot is now monitoring the markets..."
         )
+
+        logger.info("Bot started in continuous mode")
 
         while self.running:
             await self.run_analysis_cycle()

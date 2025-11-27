@@ -1,327 +1,433 @@
 """
 Technical Indicators Module
-Implements various technical analysis indicators using pandas and numpy
+Implements Pine Script-style technical analysis indicators for trading signals.
+Enhanced with volume confirmation, time decay, and adaptive sentiment analysis.
 """
 
-import pandas as pd
-import numpy as np
-from typing import Tuple, List, Optional
 import logging
+import numpy as np
+import pandas as pd
+from typing import Tuple, List, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
 
 class TechnicalIndicators:
-    """Collection of technical analysis indicators"""
-    
+    """Core technical indicators with enhanced features for robust trading signals."""
+
     @staticmethod
-    def calculate_ema(data: pd.Series, period: int = 50) -> pd.Series:
-        """
-        Calculate Exponential Moving Average
-        
-        Args:
-            data: Price series (typically close prices)
-            period: EMA period (default: 50)
-            
-        Returns:
-            EMA series
-        """
-        ema = data.ewm(span=period, adjust=False).mean()
-        logger.debug(f"Calculated EMA{period}")
-        return ema
-    
+    def calculate_ema(series: pd.Series, length: int) -> pd.Series:
+        """Calculate Exponential Moving Average with validation"""
+        if series.empty or length <= 0:
+            return pd.Series(dtype=float)
+
+        try:
+            return series.ewm(span=length, adjust=False).mean()
+        except Exception as e:
+            logger.warning(f"Error calculating EMA: {e}")
+            return pd.Series(dtype=float)
+
     @staticmethod
-    def calculate_atr(high: pd.Series, low: pd.Series, close: pd.Series, 
-                     period: int = 14) -> pd.Series:
-        """
-        Calculate Average True Range
-        
-        Args:
-            high: High price series
-            low: Low price series
-            close: Close price series
-            period: ATR period (default: 14)
-            
-        Returns:
-            ATR series
-        """
-        # True Range calculation
-        tr1 = high - low
-        tr2 = abs(high - close.shift(1))
-        tr3 = abs(low - close.shift(1))
-        
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        atr = tr.rolling(window=period).mean()
-        
-        logger.debug(f"Calculated ATR{period}")
-        return atr
-    
+    def calculate_atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> pd.Series:
+        """Calculate Average True Range with vectorized operations"""
+        if any(s.empty for s in [high, low, close]):
+            return pd.Series(dtype=float)
+
+        try:
+            # True Range calculation (vectorized)
+            hl = high - low
+            hc = (high - close.shift(1)).abs()
+            lc = (low - close.shift(1)).abs()
+
+            tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
+            atr = tr.ewm(span=length, adjust=False).mean()
+
+            return atr.fillna(method='bfill').fillna(0)
+        except Exception as e:
+            logger.warning(f"Error calculating ATR: {e}")
+            return pd.Series(dtype=float)
+
     @staticmethod
-    def find_support_resistance(high: pd.Series, low: pd.Series, close: pd.Series,
-                                lookback: int = 20, num_levels: int = 5) -> Tuple[List[float], List[float]]:
+    def find_support_resistance_pine_style(
+        high: pd.Series,
+        low: pd.Series,
+        close: pd.Series,
+        volume: pd.Series,
+        atr: pd.Series,
+        left: int = 5,
+        right: int = 5,
+        tol_mul: float = 0.50,
+        zone_mul: float = 0.75,
+        shrink: float = 0.25,
+        min_touches: int = 2,
+        max_zones: int = 12,
+        volume_confirm: bool = True,
+        time_decay: bool = True
+    ) -> Tuple[List[float], List[float]]:
         """
-        Identify Support and Resistance levels (SR Boxes)
-        
-        Args:
-            high: High price series
-            low: Low price series
-            close: Close price series
-            lookback: Number of periods to look back
-            num_levels: Number of SR levels to identify
-            
-        Returns:
-            Tuple of (support_levels, resistance_levels)
+        Enhanced S/R zones with volume confirmation and time decay:
+        - Multi-touch pivots with ATR-based tolerance
+        - Volume confirmation for stronger zones
+        - Time decay for recent relevance
+        - Dynamic zone sizing based on volatility
         """
-        recent_high = high.tail(lookback)
-        recent_low = low.tail(lookback)
-        recent_close = close.tail(lookback)
-        
-        # Find local maxima for resistance
-        resistance_candidates = []
-        for i in range(2, len(recent_high) - 2):
-            if (recent_high.iloc[i] > recent_high.iloc[i-1] and 
-                recent_high.iloc[i] > recent_high.iloc[i-2] and
-                recent_high.iloc[i] > recent_high.iloc[i+1] and 
-                recent_high.iloc[i] > recent_high.iloc[i+2]):
-                resistance_candidates.append(recent_high.iloc[i])
-        
-        # Find local minima for support
-        support_candidates = []
-        for i in range(2, len(recent_low) - 2):
-            if (recent_low.iloc[i] < recent_low.iloc[i-1] and 
-                recent_low.iloc[i] < recent_low.iloc[i-2] and
-                recent_low.iloc[i] < recent_low.iloc[i+1] and 
-                recent_low.iloc[i] < recent_low.iloc[i+2]):
-                support_candidates.append(recent_low.iloc[i])
-        
-        # Get strongest levels
-        current_price = close.iloc[-1]
-        
-        resistance_levels = sorted(set(resistance_candidates), reverse=True)[:num_levels]
-        resistance_levels = [r for r in resistance_levels if r > current_price]
-        
-        support_levels = sorted(set(support_candidates), reverse=True)[:num_levels]
-        support_levels = [s for s in support_levels if s < current_price]
-        
-        logger.debug(f"Found {len(support_levels)} support and {len(resistance_levels)} resistance levels")
-        return support_levels, resistance_levels
-    
-    @staticmethod
-    def calculate_volume_profile(volume: pd.Series, close: pd.Series, 
-                                 bins: int = 20) -> pd.DataFrame:
-        """
-        Calculate Volume Profile (VP Right)
-        
-        Args:
-            volume: Volume series
-            close: Close price series
-            bins: Number of price bins
-            
-        Returns:
-            DataFrame with price levels and volume distribution
-        """
-        df = pd.DataFrame({'close': close, 'volume': volume})
-        df = df.dropna()
-        
-        # Create price bins
-        df['price_bin'] = pd.cut(df['close'], bins=bins)
-        
-        # Aggregate volume by price bin
-        volume_profile = df.groupby('price_bin')['volume'].sum().sort_values(ascending=False)
-        
-        logger.debug(f"Calculated Volume Profile with {bins} bins")
-        return volume_profile.to_frame()
-    
-    @staticmethod
-    def calculate_stop_loss(entry_price: float, atr_value: float, 
-                           multiplier: float = 2.0, 
-                           direction: str = 'long') -> Tuple[float, float]:
-        """
-        Calculate Stop Loss and Take Profit levels
-        
-        Args:
-            entry_price: Entry price
-            atr_value: Current ATR value
-            multiplier: ATR multiplier for SL (default: 2.0)
-            direction: 'long' or 'short'
-            
-        Returns:
-            Tuple of (stop_loss, take_profit)
-        """
-        if direction.lower() == 'long':
-            stop_loss = entry_price - (atr_value * multiplier)
-            take_profit = entry_price + (atr_value * multiplier * 2)  # 2:1 reward/risk
-        else:  # short
-            stop_loss = entry_price + (atr_value * multiplier)
-            take_profit = entry_price - (atr_value * multiplier * 2)
-        
-        sl_percentage = abs((stop_loss - entry_price) / entry_price * 100)
-        
-        logger.debug(f"{direction.upper()} - SL: {stop_loss:.2f} ({sl_percentage:.2f}%), TP: {take_profit:.2f}")
-        return stop_loss, take_profit
-    
-    @staticmethod
-    def identify_entry_points(close: pd.Series, ema: pd.Series, 
-                             support_levels: List[float], 
-                             resistance_levels: List[float],
-                             atr: pd.Series) -> dict:
-        """
-        Identify potential entry points for trades
-        
-        Args:
-            close: Close price series
-            ema: EMA series
-            support_levels: List of support levels
-            resistance_levels: List of resistance levels
-            atr: ATR series
-            
-        Returns:
-            Dictionary with entry signals
-        """
-        current_price = close.iloc[-1]
-        current_ema = ema.iloc[-1]
+        # Find pivots with volume filter
+        ph = pd.Series(index=high.index, dtype=float)
+        pl = pd.Series(index=low.index, dtype=float)
+
+        for i in range(left, len(high) - right):
+            # Volume confirmation: pivot must have above-average volume
+            avg_vol = volume.iloc[i-left:i+right+1].mean()
+            vol_confirm = volume.iloc[i] > avg_vol if volume_confirm else True
+
+            if vol_confirm:
+                # Pivot High
+                if all(high.iloc[i] > high.iloc[i-j] for j in range(1, left+1)) and \
+                   all(high.iloc[i] > high.iloc[i+j] for j in range(1, right+1)):
+                    ph.iloc[i] = high.iloc[i]
+
+                # Pivot Low
+                if all(low.iloc[i] < low.iloc[i-j] for j in range(1, left+1)) and \
+                   all(low.iloc[i] < low.iloc[i+j] for j in range(1, right+1)):
+                    pl.iloc[i] = low.iloc[i]
+
+        # Current ATR for tolerance and zone size
         current_atr = atr.iloc[-1]
-        
-        signals = {
-            'long_entry': False,
-            'short_entry': False,
-            'entry_type': None,
-            'reason': []
-        }
-        
-        # Long entry conditions
-        if current_price > current_ema:
-            signals['reason'].append('Price above EMA50')
-            
-            # Check if near support
-            for support in support_levels:
-                if abs(current_price - support) < current_atr:
-                    signals['long_entry'] = True
-                    signals['entry_type'] = 'LONG'
-                    signals['reason'].append(f'Near support level: {support:.2f}')
+        tol = current_atr * tol_mul
+        half_w = current_atr * zone_mul * shrink
+
+        # Support levels with time decay
+        sup_zones = []  # List of dicts: {'level': float, 'touches': int, 'strength': float, 'last_touch': int}
+
+        for idx, pivot in pl.dropna().items():
+            level = pivot
+            found = False
+            for zone in sup_zones:
+                if abs(level - zone['level']) <= tol:
+                    # Update zone with weighted average and time decay
+                    weight = 1.0 if not time_decay else max(0.1, 1.0 - (len(close) - idx) / len(close))
+                    zone['touches'] += 1
+                    zone['level'] = (zone['level'] * (zone['touches'] - 1) + level * weight) / zone['touches']
+                    zone['strength'] = min(1.0, zone['strength'] + weight * 0.1)
+                    zone['last_touch'] = max(zone['last_touch'], idx)
+                    found = True
                     break
-        
-        # Short entry conditions
-        elif current_price < current_ema:
-            signals['reason'].append('Price below EMA50')
-            
-            # Check if near resistance
-            for resistance in resistance_levels:
-                if abs(current_price - resistance) < current_atr:
-                    signals['short_entry'] = True
-                    signals['entry_type'] = 'SHORT'
-                    signals['reason'].append(f'Near resistance level: {resistance:.2f}')
+            if not found:
+                sup_zones.append({
+                    'level': level,
+                    'touches': 1,
+                    'strength': 0.5,
+                    'last_touch': idx
+                })
+
+        # Filter and sort support zones
+        confirmed_sup = [
+            zone['level'] for zone in sup_zones
+            if zone['touches'] >= min_touches and zone['strength'] >= 0.3
+        ]
+        confirmed_sup = sorted(confirmed_sup)[:max_zones]
+
+        # Resistance levels with same logic
+        res_zones = []
+
+        for idx, pivot in ph.dropna().items():
+            level = pivot
+            found = False
+            for zone in res_zones:
+                if abs(level - zone['level']) <= tol:
+                    weight = 1.0 if not time_decay else max(0.1, 1.0 - (len(close) - idx) / len(close))
+                    zone['touches'] += 1
+                    zone['level'] = (zone['level'] * (zone['touches'] - 1) + level * weight) / zone['touches']
+                    zone['strength'] = min(1.0, zone['strength'] + weight * 0.1)
+                    zone['last_touch'] = max(zone['last_touch'], idx)
+                    found = True
                     break
-        
-        logger.debug(f"Entry signals: {signals}")
-        return signals
+            if not found:
+                res_zones.append({
+                    'level': level,
+                    'touches': 1,
+                    'strength': 0.5,
+                    'last_touch': idx
+                })
+
+        confirmed_res = [
+            zone['level'] for zone in res_zones
+            if zone['touches'] >= min_touches and zone['strength'] >= 0.3
+        ]
+        confirmed_res = sorted(confirmed_res, reverse=True)[:max_zones]
+
+        return confirmed_sup, confirmed_res
+
+    @staticmethod
+    def calculate_volume_profile(close: pd.Series, volume: pd.Series, bins: int = 20) -> Dict:
+        """Calculate Volume Profile with Point of Control"""
+        try:
+            if close.empty or volume.empty:
+                return {'poc': 0.0, 'value_area': (0.0, 0.0)}
+
+            price_min, price_max = close.min(), close.max()
+            price_bins = np.linspace(price_min, price_max, bins)
+
+            # Calculate volume in each price bin
+            vol_profile = []
+            for i in range(len(price_bins) - 1):
+                mask = (close >= price_bins[i]) & (close < price_bins[i + 1])
+                bin_volume = volume[mask].sum()
+                vol_profile.append({
+                    'price_level': (price_bins[i] + price_bins[i + 1]) / 2,
+                    'volume': bin_volume
+                })
+
+            # Find Point of Control (POC)
+            poc_idx = max(vol_profile, key=lambda x: x['volume'])
+            poc = poc_idx['price_level']
+
+            # Value Area (70% of total volume around POC)
+            total_volume = sum(x['volume'] for x in vol_profile)
+            target_volume = total_volume * 0.7
+
+            # Sort by distance from POC
+            sorted_bins = sorted(vol_profile, key=lambda x: abs(x['price_level'] - poc))
+            cumulative_vol = 0
+            value_area_prices = []
+
+            for bin_data in sorted_bins:
+                cumulative_vol += bin_data['volume']
+                value_area_prices.append(bin_data['price_level'])
+                if cumulative_vol >= target_volume:
+                    break
+
+            value_area = (min(value_area_prices), max(value_area_prices))
+
+            return {
+                'poc': poc,
+                'value_area': value_area,
+                'profile': vol_profile
+            }
+
+        except Exception as e:
+            logger.warning(f"Error calculating volume profile: {e}")
+            return {'poc': 0.0, 'value_area': (0.0, 0.0)}
 
 
 class SentimentAnalyzer:
-    """Analyzes market sentiment based on price action and indicators"""
-    
-    @staticmethod
-    def analyze_trend(close: pd.Series, ema_short: pd.Series, 
-                     ema_long: pd.Series) -> str:
-        """
-        Analyze overall trend
-        
-        Args:
-            close: Close price series
-            ema_short: Short-term EMA
-            ema_long: Long-term EMA
-            
-        Returns:
-            Trend direction: 'BULLISH', 'BEARISH', or 'NEUTRAL'
-        """
-        current_price = close.iloc[-1]
-        current_ema_short = ema_short.iloc[-1]
-        current_ema_long = ema_long.iloc[-1]
-        
-        if current_price > current_ema_short > current_ema_long:
-            return 'BULLISH'
-        elif current_price < current_ema_short < current_ema_long:
-            return 'BEARISH'
+    """Enhanced sentiment analysis with adaptive weights and market context."""
+
+    def __init__(self, rsi_len: int = 14, roc_len: int = 10):
+        self.rsi_len = rsi_len
+        self.roc_len = roc_len
+
+    def calculate_rsi(self, close: pd.Series) -> pd.Series:
+        """Calculate RSI with proper handling"""
+        try:
+            delta = close.diff()
+            gain = (delta.where(delta > 0, 0)).rolling(window=self.rsi_len).mean()
+            loss = (-delta.where(delta < 0, 0)).rolling(window=self.rsi_len).mean()
+            rs = gain / loss
+            return 100 - (100 / (1 + rs))
+        except Exception as e:
+            logger.warning(f"Error calculating RSI: {e}")
+            return pd.Series(dtype=float)
+
+    def calculate_ema_roc(self, ema: pd.Series) -> pd.Series:
+        """Calculate EMA Rate of Change"""
+        try:
+            return ema.pct_change(periods=self.roc_len) * 100
+        except Exception as e:
+            logger.warning(f"Error calculating EMA ROC: {e}")
+            return pd.Series(dtype=float)
+
+    def calculate_thrust(self, close: pd.Series, open_: pd.Series, atr: pd.Series) -> pd.Series:
+        """Calculate thrust: (close - open) / ATR"""
+        try:
+            return (close - open_) / atr.replace(0, np.nan)
+        except Exception as e:
+            logger.warning(f"Error calculating thrust: {e}")
+            return pd.Series(dtype=float)
+
+    def overall_sentiment(self, close: pd.Series, ema: pd.Series, volume: pd.Series, high: pd.Series = None, low: pd.Series = None) -> Dict:
+        """Enhanced sentiment analysis with adaptive weights and market context"""
+        rsi = self.calculate_rsi(close)
+        ema_roc = self.calculate_ema_roc(ema)
+
+        # Better ATR calculation if high/low available
+        if high is not None and low is not None:
+            atr = TechnicalIndicators.calculate_atr(high, low, close)
         else:
-            return 'NEUTRAL'
-    
-    @staticmethod
-    def calculate_momentum(close: pd.Series, period: int = 14) -> str:
-        """
-        Calculate price momentum
-        
-        Args:
-            close: Close price series
-            period: Period for momentum calculation
-            
-        Returns:
-            Momentum strength: 'STRONG', 'MODERATE', or 'WEAK'
-        """
-        returns = close.pct_change(period).iloc[-1] * 100
-        
-        if abs(returns) > 5:
-            return 'STRONG'
-        elif abs(returns) > 2:
-            return 'MODERATE'
+            atr = TechnicalIndicators.calculate_atr(close, close, close)
+
+        thrust = self.calculate_thrust(close, close.shift(1), atr)
+
+        # Adaptive weights based on market volatility
+        current_atr = atr.iloc[-1] if not atr.empty else 0.0
+        volatility_ratio = current_atr / close.iloc[-1] if close.iloc[-1] != 0 else 0.0
+
+        # Adjust weights based on volatility regime
+        if volatility_ratio > 0.03:  # High volatility
+            w1, w2, w3, w4 = 35.0, 25.0, 25.0, 15.0  # More weight on RSI and thrust
+        elif volatility_ratio < 0.01:  # Low volatility
+            w1, w2, w3, w4 = 45.0, 35.0, 15.0, 5.0   # More weight on trend
+        else:  # Normal volatility
+            w1, w2, w3, w4 = 40.0, 30.0, 20.0, 10.0  # Original weights
+
+        # Enhanced scoring with more nuanced thresholds
+        s1 = np.where(close > ema, 1.0, -1.0)
+
+        # EMA ROC with magnitude consideration
+        roc_magnitude = abs(ema_roc.iloc[-1]) if not ema_roc.empty else 0.0
+        s2 = np.where(ema_roc > 0, min(1.0, roc_magnitude / 2.0), -min(1.0, roc_magnitude / 2.0))
+
+        # RSI with dynamic zones based on volatility
+        rsi_overbought = 70 if volatility_ratio < 0.02 else 65
+        rsi_oversold = 30 if volatility_ratio < 0.02 else 35
+
+        rsi_val = rsi.iloc[-1] if not rsi.empty else 50
+        if rsi_val > rsi_overbought:
+            s3 = -1.0
+        elif rsi_val < rsi_oversold:
+            s3 = 1.0
         else:
-            return 'WEAK'
-    
-    @staticmethod
-    def overall_sentiment(close: pd.Series, ema: pd.Series, 
-                         volume: pd.Series) -> dict:
-        """
-        Calculate overall market sentiment
-        
-        Args:
-            close: Close price series
-            ema: EMA series
-            volume: Volume series
-            
-        Returns:
-            Dictionary with sentiment analysis
-        """
-        # Price vs EMA
-        price_above_ema = close.iloc[-1] > ema.iloc[-1]
-        
-        # Volume trend
-        avg_volume = volume.tail(20).mean()
-        current_volume = volume.iloc[-1]
-        volume_increasing = current_volume > avg_volume
-        
-        # Price momentum
-        price_change = ((close.iloc[-1] - close.iloc[-5]) / close.iloc[-5]) * 100
-        
-        # Calculate sentiment score
-        score = 0
-        if price_above_ema:
-            score += 3
-        if volume_increasing:
-            score += 2
-        if price_change > 0:
-            score += 3
-        
-        # Determine sentiment
-        if score >= 6:
-            sentiment = 'BULLISH'
-            confidence = 'HIGH'
-        elif score >= 4:
-            sentiment = 'BULLISH'
-            confidence = 'MODERATE'
-        elif score <= 2:
-            sentiment = 'BEARISH'
-            confidence = 'HIGH'
-        elif score <= 3:
-            sentiment = 'BEARISH'
-            confidence = 'MODERATE'
+            # Neutral zone with slight bias
+            s3 = 0.0
+
+        # Thrust with adaptive thresholds
+        thrust_threshold = 0.15 if volatility_ratio > 0.02 else 0.25
+        thrust_val = thrust.iloc[-1] if not thrust.empty else 0.0
+        if abs(thrust_val) > thrust_threshold:
+            s4 = 1.0 if thrust_val > 0 else -1.0
         else:
-            sentiment = 'NEUTRAL'
-            confidence = 'LOW'
-        
+            s4 = 0.0
+
+        # Weighted sum
+        sentiment_score = (s1 * w1 + s2 * w2 + s3 * w3 + s4 * w4) / 100.0
+        sentiment_score = np.clip(sentiment_score, -100.0, 100.0)
+
+        # Current values
+        current_score = float(sentiment_score.iloc[-1]) if not sentiment_score.empty else 0.0
+
+        # Enhanced sentiment determination with more granularity
+        if current_score >= 30:
+            sentiment = "BULLISH"
+            confidence = "VERY_HIGH"
+        elif current_score >= 15:
+            sentiment = "BULLISH"
+            confidence = "HIGH"
+        elif current_score <= -30:
+            sentiment = "BEARISH"
+            confidence = "VERY_HIGH"
+        elif current_score <= -15:
+            sentiment = "BEARISH"
+            confidence = "HIGH"
+        elif abs(current_score) < 10:
+            sentiment = "NEUTRAL"
+            confidence = "LOW"
+        else:
+            sentiment = "NEUTRAL"
+            confidence = "MEDIUM"
+
+        # Enhanced volume analysis
+        volume_trend = "STABLE"
+        if len(volume) >= 10:
+            short_ma = volume.iloc[-5:].mean()
+            long_ma = volume.iloc[-10:].mean()
+            if short_ma > long_ma * 1.2:
+                volume_trend = "INCREASING"
+            elif short_ma < long_ma * 0.8:
+                volume_trend = "DECREASING"
+
+        # Market regime detection
+        regime = "NORMAL"
+        if volatility_ratio > 0.04:
+            regime = "HIGH_VOLATILITY"
+        elif volatility_ratio < 0.005:
+            regime = "LOW_VOLATILITY"
+
         return {
-            'sentiment': sentiment,
-            'confidence': confidence,
-            'score': score,
-            'price_above_ema': price_above_ema,
-            'volume_increasing': volume_increasing,
-            'price_change': round(price_change, 2)
+            "sentiment": sentiment,
+            "confidence": confidence,
+            "score": current_score,
+            "volume_trend": volume_trend,
+            "market_regime": regime,
+            "volatility_ratio": volatility_ratio
         }
+
+    def analyze_trend(self, close: pd.Series, ema20: pd.Series, ema50: pd.Series) -> str:
+        """Analyze trend direction (Persian labels)"""
+        try:
+            if close.iloc[-1] > ema50.iloc[-1] and ema20.iloc[-1] > ema50.iloc[-1]:
+                return "صعودی قوی" if close.iloc[-1] > ema20.iloc[-1] else "صعودی"
+            elif close.iloc[-1] < ema50.iloc[-1] and ema20.iloc[-1] < ema50.iloc[-1]:
+                return "نزولی قوی" if close.iloc[-1] < ema20.iloc[-1] else "نزولی"
+            else:
+                return "خنثی"
+        except Exception as e:
+            logger.warning(f"Error analyzing trend: {e}")
+            return "خنثی"
+
+    def calculate_momentum(self, close: pd.Series) -> str:
+        """Calculate momentum"""
+        try:
+            recent = close.iloc[-10:]
+            if recent.is_monotonic_increasing:
+                return "قوی صعودی"
+            elif recent.is_monotonic_decreasing:
+                return "قوی نزولی"
+            else:
+                return "متعادل"
+        except Exception as e:
+            logger.warning(f"Error calculating momentum: {e}")
+            return "متعادل"
+
+    def detect_market_regime(self, high: pd.Series, low: pd.Series, close: pd.Series, volume: pd.Series) -> str:
+        """
+        Detect market regime using multiple factors:
+        - Volatility (ATR)
+        - Trend strength (ADX-like)
+        - Volume patterns
+        """
+        try:
+            # ATR for volatility
+            atr = TechnicalIndicators.calculate_atr(high, low, close)
+            current_atr = atr.iloc[-1] if not atr.empty else 0.0
+            avg_atr = atr.tail(20).mean() if len(atr) >= 20 else current_atr
+
+            # Trend strength (simplified ADX)
+            hl_diff = high - low
+            hc_diff = (high - close.shift(1)).abs()
+            lc_diff = (low - close.shift(1)).abs()
+
+            tr = pd.concat([hl_diff, hc_diff, lc_diff], axis=1).max(axis=1)
+            atr_smooth = tr.rolling(14).mean()
+
+            plus_dm = np.where((high - high.shift(1)) > (low.shift(1) - low), high - high.shift(1), 0)
+            minus_dm = np.where((low.shift(1) - low) > (high - high.shift(1)), low.shift(1) - low, 0)
+
+            plus_di = 100 * (plus_dm.rolling(14).mean() / atr_smooth)
+            minus_di = 100 * (minus_dm.rolling(14).mean() / atr_smooth)
+
+            dx = 100 * ((plus_di - minus_di).abs() / (plus_di + minus_di))
+            adx = dx.rolling(14).mean()
+
+            trend_strength = adx.iloc[-1] if not adx.empty else 25
+
+            # Volume relative to average
+            vol_ma = volume.rolling(20).mean()
+            vol_ratio = volume.iloc[-1] / vol_ma.iloc[-1] if not vol_ma.empty and vol_ma.iloc[-1] > 0 else 1.0
+
+            # Regime classification
+            if current_atr > avg_atr * 1.5 and trend_strength < 20:
+                return "CHAOTIC"  # High vol, weak trend
+            elif current_atr > avg_atr * 1.2 and trend_strength > 30:
+                return "TRENDING_VOLATILE"  # Strong trend with high vol
+            elif current_atr < avg_atr * 0.8 and trend_strength > 25:
+                return "TRENDING_CALM"  # Strong trend, low vol
+            elif current_atr < avg_atr * 0.7:
+                return "RANGE_LOW_VOL"  # Low vol, ranging
+            elif vol_ratio > 1.5:
+                return "BREAKOUT"  # High volume breakout
+            else:
+                return "NORMAL"
+
+        except Exception as e:
+            logger.warning(f"Error detecting market regime: {e}")
+            return "NORMAL"

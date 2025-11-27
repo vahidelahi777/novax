@@ -16,8 +16,9 @@ load_dotenv()
 class TelegramConfig:
     """Telegram bot configuration"""
     bot_token: str
-    chat_id: str
+    chat_id: str              # main signals channel
     channel: str
+    startup_chat_id: Optional[str] = None  # startup / deploy notification channel
 
     @classmethod
     def from_env(cls) -> 'TelegramConfig':
@@ -25,11 +26,17 @@ class TelegramConfig:
         bot_token = os.getenv('TELEGRAM_BOT_TOKEN', '')
         chat_id = os.getenv('TELEGRAM_CHAT_ID', '')
         channel = os.getenv('TELEGRAM_CHANNEL', '')
-        
+        startup_chat_id = os.getenv('TELEGRAM_STARTUP_CHAT_ID', '')
+
         if not bot_token or not chat_id:
             raise ValueError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set")
-        
-        return cls(bot_token=bot_token, chat_id=chat_id, channel=channel)
+
+        return cls(
+            bot_token=bot_token,
+            chat_id=chat_id,
+            channel=channel,
+            startup_chat_id=startup_chat_id or None,
+        )
 
 
 @dataclass

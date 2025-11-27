@@ -16,36 +16,49 @@ logger = logging.getLogger(__name__)
 class TelegramNotifier:
     """Handles sending notifications to Telegram"""
     
-    def __init__(self, bot_token: str, chat_id: str):
+    def __init__(self, bot_token: str, chat_id: str, startup_chat_id: Optional[str] = None):
         """
         Initialize Telegram bot
         
         Args:
             bot_token: Telegram bot token
-            chat_id: Chat ID or channel username (with @)
+            chat_id: Chat ID or channel username (with @) for signals
+            startup_chat_id: Optional separate chat ID for startup/deploy notifications
         """
         self.bot = Bot(token=bot_token)
         self.chat_id = chat_id
-        logger.info(f"Telegram notifier initialized for chat: {chat_id}")
+        self.startup_chat_id = startup_chat_id
+        logger.info(
+            f"Telegram notifier initialized for chat: {chat_id} "
+            f"(startup_chat_id={startup_chat_id})"
+        )
     
-    async def send_message(self, message: str, parse_mode: str = ParseMode.MARKDOWN) -> bool:
+    async def send_message(
+        self,
+        message: str,
+        parse_mode: str = ParseMode.MARKDOWN,
+        chat_id: Optional[str] = None,
+    ) -> bool:
         """
         Send message to Telegram
         
         Args:
             message: Message text to send
             parse_mode: Parse mode (Markdown, HTML, or None)
+            chat_id: Optional override target chat (otherwise uses self.chat_id)
             
         Returns:
             True if sent successfully, False otherwise
         """
+        target_chat = chat_id or self.chat_id
+
         try:
             await self.bot.send_message(
-                chat_id=self.chat_id,
+                chat_id=target_chat,
                 text=message,
                 parse_mode=parse_mode
             )
-            logger.info(f"Message sent to Telegram chat: {self.chat_id}")
+            logger.info(f"Message sent to Telegram chat: {target_chat}")
             return True
             
         except TelegramError as e:
@@ -57,41 +70,31 @@ class TelegramNotifier:
     
     async def send_signal(self, signal_message: str) -> bool:
         """
-        Send trading signal to Telegram
-        
-        Args:
-            signal_message: Formatted signal message
-            
-        Returns:
-            True if sent successfully
+        Send trading signal to Telegram (main signals channel)
         """
         return await self.send_message(signal_message)
     
     async def send_alert(self, alert_message: str) -> bool:
         """
-        Send alert message to Telegram
-        
-        Args:
-            alert_message: Alert message
-            
-        Returns:
-            True if sent successfully
+        Send alert message to Telegram (signals channel)
         """
         formatted_message = f"⚠️ **ALERT** ⚠️\n\n{alert_message}"
         return await self.send_message(formatted_message)
     
     async def send_error(self, error_message: str) -> bool:
         """
-        Send error notification to Telegram
-        
-        Args:
-            error_message: Error message
-            
-        Returns:
-            True if sent successfully
+        Send error notification to Telegram (signals channel)
         """
         formatted_message = f"🚨 **ERROR** 🚨\n\n{error_message}"
         return await self.send_message(formatted_message)
+
+    async def send_startup(self, startup_message: str) -> bool:
+        """
+        Send startup/deploy notification.
+        If startup_chat_id is set → send there, otherwise fallback to main chat_id.
+        """
+        target = self.startup_chat_id or self.chat_id
+        return await self.send_message(startup_message, chat_id=target)
     
     async def test_connection(self) -> bool:
         """
@@ -125,5 +128,5 @@ class TelegramNotifier:
             loop.close()
             return result
         except Exception as e:
-            logger.error(f"Error in sync send: {e}")
+            logger.error(f"Error in sync send: {e}", exc_info=True)
             return False

@@ -217,6 +217,158 @@ class SignalGenerator:
             logger.error("Error analyzing %s: %s", symbol, exc, exc_info=True)
             return None
 
+    # ─────────────────────────── Pine Script Style Analysis ─────────────────────────── #
+
+    def analyze_symbol_pine_style(self, df: pd.DataFrame, symbol: str) -> Optional[Dict]:
+        """
+        Analyze symbol using Pine Script logic:
+        EMA50 + S/R Boxes + Volume Profile + ATR + SL% + Sentiment + Entries
+        """
+        try:
+            if len(df) < 100:  # Need more data for pivots
+                logger.warning("Insufficient data for Pine analysis %s: %d bars", symbol, len(df))
+                return None
+
+            df_local = df.copy()
+            df_local.columns = df_local.columns.str.lower()
+
+            required = {"open", "high", "low", "close"}
+            missing = required.difference(df_local.columns)
+            if missing:
+                logger.error("%s missing required columns: %s", symbol, ", ".join(sorted(missing)))
+                return None
+
+            if "volume" not in df_local.columns:
+                df_local["volume"] = 1_000_000
+
+            close = df_local["close"]
+            high = df_local["high"]
+            low = df_local["low"]
+            volume = df_local["volume"]
+
+            # Core indicators
+            ema50 = self.indicators.calculate_ema(close, period=50)
+            atr = self.indicators.calculate_atr(high, low, close, period=14)
+
+            # S/R zones (Pine style)
+            support_levels, resistance_levels = self.indicators.find_support_resistance_pine_style(
+                high, low, close, atr,
+                left=5, right=5, tol_mul=0.50, zone_mul=0.75, shrink=0.25, min_touches=2, max_zones=12
+            )
+
+            # Volume Profile
+            volume_profile_df = self.indicators.calculate_volume_profile(volume, close, lookback=300, bins=24)
+            volume_profile_summary = self._summarize_volume_profile(volume_profile_df)
+
+            # Sentiment (Pine style)
+            sentiment_raw = self.sentiment_analyzer.overall_sentiment(close, ema50, volume)
+            confidence_label = self._normalize_confidence_label(sentiment_raw.get("confidence"))
+
+            current_price = float(close.iloc[-1])
+            current_ema50 = float(ema50.iloc[-1])
+            current_atr = float(atr.iloc[-1])
+
+            # Trend
+            trend_up = current_price > current_ema50
+            trend_down = current_price < current_ema50
+
+            # Entry detection
+            entry_long = self._detect_pine_entry(df_local, support_levels, trend_up, "LONG")
+            entry_short = self._detect_pine_entry(df_local, resistance_levels, trend_down, "SHORT")
+
+            # SL% calculation
+            # Use ATR on daily timeframe (simplified: use current ATR)
+            sl_atr_daily = current_atr  # In real implementation, get daily ATR
+            sl_pct = (sl_atr_daily / current_price) * 100.0
+
+            # Signal decision
+            signal_type = None
+            if entry_long:
+                signal_type = "LONG"
+            elif entry_short:
+                signal_type = "SHORT"
+
+            # Build signal block
+            if signal_type:
+                # Simple SL/TP for demo
+                if signal_type == "LONG":
+                    sl = min(support_levels) if support_levels else current_price - current_atr * 1.5
+                    tp1 = current_price + current_atr * 2.0
+                    tp2 = current_price + current_atr * 3.0
+                else:
+                    sl = max(resistance_levels) if resistance_levels else current_price + current_atr * 1.5
+                    tp1 = current_price - current_atr * 2.0
+                    tp2 = current_price - current_atr * 3.0
+
+                risk = abs(current_price - sl)
+                reward = abs(tp1 - current_price)
+                rr = reward / risk if risk > 0 else 0
+
+                signal_block = {
+                    "type": signal_type,
+                    "entry": round(current_price, 2),
+                    "reason": f"PINE_STYLE_{signal_type}_EMA50_SR",
+                    "stop_loss": round(sl, 2),
+                    "take_profit": (round(tp1, 2), round(tp2, 2)),
+                    "target1": round(tp1, 2),
+                    "target2": round(tp2, 2),
+                    "risk_reward": f"1:{rr:.2f}",
+                    "sl_percent": round(sl_pct, 2),
+                }
+            else:
+                signal_block = self._empty_signal_block("NO_PINE_ENTRY")
+
+            analysis = {
+                "symbol": symbol,
+                "timestamp": datetime.now().isoformat(),
+                "price": {
+                    "current": round(current_price, 2),
+                    "ema_50": round(current_ema50, 2),
+                    "atr": round(current_atr, 2),
+                    "sl_percent": round(sl_pct, 2),
+                },
+                "levels": {
+                    "support": [round(s, 2) for s in support_levels[:3]],
+                    "resistance": [round(r, 2) for r in resistance_levels[:3]],
+                },
+                "signal": signal_block,
+                "sentiment": {
+                    "overall": sentiment_raw["sentiment"],
+                    "confidence": confidence_label,
+                    "score": sentiment_raw["score"],
+                },
+                "volume_profile": volume_profile_summary,
+                "pine_indicators": {
+                    "trend_up": trend_up,
+                    "trend_down": trend_down,
+                    "entry_long": entry_long,
+                    "entry_short": entry_short,
+                },
+            }
+
+            logger.info("Pine analysis complete for %s: Signal=%s", symbol, signal_block["type"])
+            return analysis
+
+        except Exception as exc:
+            logger.error("Error in Pine analysis %s: %s", symbol, exc, exc_info=True)
+            return None
+
+    def _detect_pine_entry(self, df: pd.DataFrame, levels: List[float], trend_condition: bool, direction: str) -> bool:
+        """Detect entry based on U in zone + trend"""
+        if not trend_condition or not levels:
+            return False
+
+        # Check if recent pivot is within a confirmed zone
+        # Simplified: check if current close is near a level
+        current_close = df["close"].iloc[-1]
+        tolerance = 0.005  # 0.5% tolerance
+
+        for level in levels:
+            if abs(current_close - level) / current_close < tolerance:
+                return True
+
+        return False
+
     # ─────────────────────────── Trend & Liquidity ─────────────────────────── #
 
     @staticmethod
@@ -670,7 +822,7 @@ class SignalGenerator:
         symbol_logo = symbol_data["logo"]
 
         signal_type = signal_emoji.get(signal["type"], "WAIT")
-        color = signal_color.get(signal["type"], "⚪️"}
+        color = signal_color.get(signal["type"], "⚪️")
 
         confidence_map = {"HIGH": 4, "MEDIUM": 3, "LOW": 2}
         confidence_pct_map = {"HIGH": "85%", "MEDIUM": "70%", "LOW": "55%"}
