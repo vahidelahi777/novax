@@ -176,11 +176,18 @@ class TradingBot:
                 logger.info(f"⏸️ Market closed for {symbol}")
                 return True
 
-            # Fetch data
-            df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=150)
+            # Fetch data (increased outputsize for better historical analysis)
+            df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=500)
             if df is None or len(df) < 60:
                 logger.warning(f"Not enough data for {symbol}")
                 return False
+
+            # Save market data to database for historical analysis
+            try:
+                self.database.save_market_data(symbol, df, self.interval)
+                logger.debug(f"Saved {len(df)} market data records for {symbol}")
+            except Exception as e:
+                logger.warning(f"Failed to save market data for {symbol}: {e}")
 
             # Run analysis
             analysis = self.signal_generator.analyze_symbol(df, symbol)
