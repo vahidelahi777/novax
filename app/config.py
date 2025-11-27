@@ -135,17 +135,24 @@ class IndicatorConfig:
 
 
 @dataclass
-class SignalLoggerConfig:
-    """Signal logging configuration"""
-    outcome_policy: str
+class PostgresConfig:
+    """PostgreSQL database configuration"""
+    host: str
+    port: int
+    database: str
+    user: str
+    password: str
 
     @classmethod
-    def from_env(cls) -> 'SignalLoggerConfig':
-        """Load signal logger configuration from environment variables"""
-        policy = os.getenv('SIGNAL_OUTCOME_POLICY', 'first')
-        if policy not in ['first', 'last', 'record']:
-            raise ValueError(f"Invalid outcome_policy: {policy}. Must be 'first', 'last', or 'record'")
-        return cls(outcome_policy=policy)
+    def from_env(cls) -> 'PostgresConfig':
+        """Load PostgreSQL configuration from environment variables"""
+        return cls(
+            host=os.getenv('POSTGRES_HOST', 'localhost'),
+            port=int(os.getenv('POSTGRES_PORT', '5432')),
+            database=os.getenv('POSTGRES_DB', 'novax'),
+            user=os.getenv('POSTGRES_USER', 'novax_user'),
+            password=os.getenv('POSTGRES_PASSWORD', 'novax_password')
+        )
 
 
 @dataclass
@@ -196,6 +203,7 @@ class Config:
         self.indicators = IndicatorConfig.from_env()
         self.signals = SignalConfig.from_env()
         self.signal_logger = SignalLoggerConfig.from_env()
+        self.postgres = PostgresConfig.from_env()
     
     def validate(self) -> bool:
         """

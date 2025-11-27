@@ -6,6 +6,7 @@ import json
 
 from app.signal_logger import SignalLogger
 from app.market_data import MarketDataFetcher
+from app.database import DatabaseManager
 
 
 class OutcomeMonitor:
@@ -13,9 +14,10 @@ class OutcomeMonitor:
     Monitor signal outcomes. Uses stable signal ids (UUID) stored by SignalLogger.
     """
 
-    def __init__(self, signal_logger: SignalLogger, api_key: str, lookahead_minutes: int = 60):
+    def __init__(self, signal_logger: SignalLogger, api_key: str, database: DatabaseManager = None, lookahead_minutes: int = 60):
         self.signal_logger = signal_logger
         self.market_data = MarketDataFetcher(api_key)
+        self.database = database
         self.lookahead_minutes = lookahead_minutes
 
     def check_outcomes(self):
@@ -152,6 +154,14 @@ class OutcomeMonitor:
                     hit_target=hit_target,
                     max_reached_pct=max_reached_pct,
                 )
+
+                # Save outcome to PostgreSQL database
+                if self.database:
+                    self.database.update_signal_outcome(
+                        signal_id, outcome, close_time, close_price,
+                        int((pd.to_datetime(close_time) - pd.to_datetime(s.get('entry_time'))).total_seconds() // 60) if s.get('entry_time') else None,
+                        reason, hit_target, max_reached_pct
+                    )
 
                 # do not break — continue monitoring to capture subsequent events
 

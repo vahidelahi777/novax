@@ -12,13 +12,14 @@ import os
 
 from app.signal_logger import SignalLogger
 from app.cache import MarketDataCache
-from app.config import APIConfig, RedisConfig, TelegramConfig, SignalLoggerConfig
+from app.config import APIConfig, RedisConfig, TelegramConfig, SignalLoggerConfig, PostgresConfig
 from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
 from app.outcome_monitor import OutcomeMonitor
 from app.market_hours import MarketHours
 from app.scheduler import AsyncDailyScheduler
+from app.database import DatabaseManager
 
 # Configure logging
 logging.basicConfig(
@@ -43,7 +44,7 @@ async def run_daily_job(bot):
     try:
         logger.info("📘 Running Daily Outcome + Journal Job...")
 
-        outcome_monitor = OutcomeMonitor(bot.signal_logger, bot.api_config.twelve_data_api_key)
+        outcome_monitor = OutcomeMonitor(bot.signal_logger, bot.api_config.twelve_data_api_key, bot.database)
         journal = JournalReporter(bot.signal_logger, bot.telegram)
 
         # 1 — Track Outcomes
@@ -73,18 +74,19 @@ class TradingBot:
             self.telegram_config = TelegramConfig.from_env()
             self.api_config = APIConfig.from_env()
             self.redis_config = RedisConfig.from_env()
+            self.postgres_config = PostgresConfig.from_env()
             self.signal_logger_config = SignalLoggerConfig.from_env()
         except ValueError as e:
             logger.error(f"Configuration error: {e}")
             raise
 
-        # Redis cache
-        self.cache = MarketDataCache(
-            host=self.redis_config.host,
-            port=self.redis_config.port,
-            db=self.redis_config.db,
-            password=self.redis_config.password,
-            enabled=self.redis_config.enabled,
+        # PostgreSQL database
+        self.database = DatabaseManager(
+            host=self.postgres_config.host,
+            port=self.postgres_config.port,
+            database=self.postgres_config.database,
+            user=self.postgres_config.user,
+            password=self.postgres_config.password,
         )
 
         # Market data fetcher
@@ -125,7 +127,7 @@ class TradingBot:
         """
         try:
             signals = self.signal_logger.get_all_signals_redis()
-            outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key)
+            outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key, self.database)
             for s in signals:
                 sid = s.get('signal_id')
                 if sid and s.get('outcome') is None:
@@ -207,9 +209,26 @@ class TradingBot:
                         "confidence": analysis["sentiment"]["confidence"],
                     }, message_id=str(message_id))
 
+                    # Save to PostgreSQL database
+                    if signal_id:
+                        db_signal_data = {
+                            "signal_id": signal_id,
+                            "symbol": symbol,
+                            "entry_time": datetime.utcnow().isoformat(),
+                            "entry_price": analysis["price"]["current"],
+                            "stop_loss": analysis["signal"].get("stop_loss"),
+                            "target1": analysis["signal"].get("take_profit", (None, None))[0],
+                            "target2": analysis["signal"].get("take_profit", (None, None))[1],
+                            "signal_type": analysis["signal"]["type"],
+                            "confidence": analysis["sentiment"]["confidence"],
+                            "message_id": str(message_id),
+                            "outcome": None
+                        }
+                        self.database.save_signal(db_signal_data)
+
                     # Spawn an async monitor task for this signal (best-effort)
                     try:
-                        outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key)
+                        outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key, self.database)
                         # run but don't await
                         if signal_id:
                             asyncio.create_task(outcome_monitor.monitor_signal_by_id(signal_id, telegram_notifier=self.telegram))
