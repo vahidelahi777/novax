@@ -52,7 +52,7 @@ class APIConfig:
         return cls(
             binance_api_key=os.getenv('BINANCE_API_KEY', ''),
             binance_api_secret=os.getenv('BINANCE_API_SECRET', ''),
-            twelve_data_api_key=os.getenv('TWELVE_DATA_API_KEY', 'd44b267100834b42b5e9f55ed7e70fd3')
+            twelve_data_api_key=os.getenv('TWELVE_DATA_API_KEY', '')
         )
 
 

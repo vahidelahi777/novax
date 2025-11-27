@@ -108,6 +108,12 @@ class SignalGenerator:
                 sentiment_raw.get("confidence")
             )
             sentiment = {**sentiment_raw, "confidence": confidence_label}
+            # Backwards-compatible boolean flag used in other parts of the code
+            # Map the verbose `volume_trend` returned by SentimentAnalyzer to a boolean
+            try:
+                sentiment["volume_increasing"] = True if sentiment.get("volume_trend", "").upper() == "INCREASING" else False
+            except Exception:
+                sentiment["volume_increasing"] = False
 
             # Trend info (برای UI)
             trend_info = self._build_trend_info(

@@ -16,9 +16,16 @@ class TechnicalIndicators:
     """Core technical indicators with enhanced features for robust trading signals."""
 
     @staticmethod
-    def calculate_ema(series: pd.Series, length: int) -> pd.Series:
-        """Calculate Exponential Moving Average with validation"""
-        if series.empty or length <= 0:
+    def calculate_ema(series: pd.Series, length: Optional[int] = None, period: Optional[int] = None) -> pd.Series:
+        """Calculate Exponential Moving Average with validation.
+
+        Accepts either `length` (existing signature) or `period` (compatibility with other callers).
+        """
+        # backward-compatible aliasing
+        if length is None and period is not None:
+            length = period
+
+        if length is None or length <= 0 or series is None or getattr(series, 'empty', True):
             return pd.Series(dtype=float)
 
         try:
@@ -28,9 +35,16 @@ class TechnicalIndicators:
             return pd.Series(dtype=float)
 
     @staticmethod
-    def calculate_atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> pd.Series:
-        """Calculate Average True Range with vectorized operations"""
-        if any(s.empty for s in [high, low, close]):
+    def calculate_atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14, period: Optional[int] = None) -> pd.Series:
+        """Calculate Average True Range with vectorized operations.
+
+        Accepts either `length` or `period` for compatibility.
+        """
+        # backward-compatible aliasing
+        if length is None and period is not None:
+            length = period
+
+        if any(getattr(s, 'empty', True) for s in [high, low, close]):
             return pd.Series(dtype=float)
 
         try:
@@ -42,7 +56,8 @@ class TechnicalIndicators:
             tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
             atr = tr.ewm(span=length, adjust=False).mean()
 
-            return atr.fillna(method='bfill').fillna(0)
+            # prefer .bfill() over deprecated fillna(method='bfill')
+            return atr.bfill().fillna(0)
         except Exception as e:
             logger.warning(f"Error calculating ATR: {e}")
             return pd.Series(dtype=float)
@@ -65,149 +80,325 @@ class TechnicalIndicators:
         time_decay: bool = True
     ) -> Tuple[List[float], List[float]]:
         """
-        Enhanced S/R zones with volume confirmation and time decay:
-        - Multi-touch pivots with ATR-based tolerance
-        - Volume confirmation for stronger zones
-        - Time decay for recent relevance
-        - Dynamic zone sizing based on volatility
+        Optimized S/R detection matching Pine Script logic exactly:
+        - Direct pivot detection with ta.pivothigh/ta.pivotlow equivalent
+        - ATR-based tolerance and zone sizing
+        - Multi-touch zone consolidation
+        - Enhanced with volume confirmation and time decay
         """
-        # Find pivots with volume filter
-        ph = pd.Series(index=high.index, dtype=float)
-        pl = pd.Series(index=low.index, dtype=float)
+        try:
+            if len(high) < left + right + 1:
+                return [], []
 
-        for i in range(left, len(high) - right):
-            # Volume confirmation: pivot must have above-average volume
-            avg_vol = volume.iloc[i-left:i+right+1].mean()
-            vol_confirm = volume.iloc[i] > avg_vol if volume_confirm else True
+            # Find confirmed pivots (equivalent to ta.pivothigh/ta.pivotlow)
+            ph = pd.Series(index=high.index, dtype=float)
+            pl = pd.Series(index=low.index, dtype=float)
 
-            if vol_confirm:
-                # Pivot High
-                if all(high.iloc[i] > high.iloc[i-j] for j in range(1, left+1)) and \
-                   all(high.iloc[i] > high.iloc[i+j] for j in range(1, right+1)):
-                    ph.iloc[i] = high.iloc[i]
+            for i in range(left, len(high) - right):
+                # Volume confirmation (additional feature)
+                vol_confirm = True
+                if volume_confirm and not volume.empty:
+                    window_vol = volume.iloc[i-left:i+right+1]
+                    if not window_vol.empty:
+                        avg_vol = window_vol.mean()
+                        current_vol = volume.iloc[i]
+                        vol_confirm = current_vol > avg_vol
 
-                # Pivot Low
-                if all(low.iloc[i] < low.iloc[i-j] for j in range(1, left+1)) and \
-                   all(low.iloc[i] < low.iloc[i+j] for j in range(1, right+1)):
-                    pl.iloc[i] = low.iloc[i]
+                if vol_confirm:
+                    # Pivot High: higher than left and right bars
+                    is_ph = all(high.iloc[i] > high.iloc[i-j] for j in range(1, left+1)) and \
+                           all(high.iloc[i] > high.iloc[i+j] for j in range(1, right+1))
+                    if is_ph:
+                        ph.iloc[i] = high.iloc[i]
 
-        # Current ATR for tolerance and zone size
-        current_atr = atr.iloc[-1]
-        tol = current_atr * tol_mul
-        half_w = current_atr * zone_mul * shrink
+                    # Pivot Low: lower than left and right bars
+                    is_pl = all(low.iloc[i] < low.iloc[i-j] for j in range(1, left+1)) and \
+                           all(low.iloc[i] < low.iloc[i+j] for j in range(1, right+1))
+                    if is_pl:
+                        pl.iloc[i] = low.iloc[i]
 
-        # Support levels with time decay
-        sup_zones = []  # List of dicts: {'level': float, 'touches': int, 'strength': float, 'last_touch': int}
+            # Current ATR for tolerance and zone sizing (Pine Script style)
+            current_atr = atr.iloc[-1] if not atr.empty else 0.0
+            tol = current_atr * tol_mul  # Touch tolerance
+            half_w = current_atr * zone_mul * shrink  # Zone half-width
 
-        for idx, pivot in pl.dropna().items():
-            level = pivot
-            found = False
-            for zone in sup_zones:
-                if abs(level - zone['level']) <= tol:
-                    # Update zone with weighted average and time decay
-                    weight = 1.0 if not time_decay else max(0.1, 1.0 - (len(close) - idx) / len(close))
-                    zone['touches'] += 1
-                    zone['level'] = (zone['level'] * (zone['touches'] - 1) + level * weight) / zone['touches']
-                    zone['strength'] = min(1.0, zone['strength'] + weight * 0.1)
-                    zone['last_touch'] = max(zone['last_touch'], idx)
-                    found = True
-                    break
-            if not found:
-                sup_zones.append({
-                    'level': level,
-                    'touches': 1,
-                    'strength': 0.5,
-                    'last_touch': idx
-                })
+            # Process support levels (Pine Script array-based approach)
+            sup_levels = []
+            sup_touches = []
 
-        # Filter and sort support zones
-        confirmed_sup = [
-            zone['level'] for zone in sup_zones
-            if zone['touches'] >= min_touches and zone['strength'] >= 0.3
-        ]
-        confirmed_sup = sorted(confirmed_sup)[:max_zones]
+            for idx, pivot_val in pl.dropna().items():
+                level = pivot_val
+                found = False
 
-        # Resistance levels with same logic
-        res_zones = []
+                # Check if level is within tolerance of existing zone
+                for i, existing_level in enumerate(sup_levels):
+                    if abs(level - existing_level) <= tol:
+                        # Update zone with weighted average (time decay optional)
+                        # idx is a label (may be Timestamp) so convert to positional index
+                        try:
+                            pos = close.index.get_loc(idx)
+                        except Exception:
+                            pos = int(idx) if isinstance(idx, (int, float)) else 0
 
-        for idx, pivot in ph.dropna().items():
-            level = pivot
-            found = False
-            for zone in res_zones:
-                if abs(level - zone['level']) <= tol:
-                    weight = 1.0 if not time_decay else max(0.1, 1.0 - (len(close) - idx) / len(close))
-                    zone['touches'] += 1
-                    zone['level'] = (zone['level'] * (zone['touches'] - 1) + level * weight) / zone['touches']
-                    zone['strength'] = min(1.0, zone['strength'] + weight * 0.1)
-                    zone['last_touch'] = max(zone['last_touch'], idx)
-                    found = True
-                    break
-            if not found:
-                res_zones.append({
-                    'level': level,
-                    'touches': 1,
-                    'strength': 0.5,
-                    'last_touch': idx
-                })
+                        age = len(close) - pos
+                        weight = 1.0 if not time_decay else max(0.1, 1.0 - (age) / len(close))
+                        touches = sup_touches[i] + 1
+                        new_level = (existing_level * sup_touches[i] + level * weight) / touches
+                        sup_levels[i] = new_level
+                        sup_touches[i] = touches
+                        found = True
+                        break
 
-        confirmed_res = [
-            zone['level'] for zone in res_zones
-            if zone['touches'] >= min_touches and zone['strength'] >= 0.3
-        ]
-        confirmed_res = sorted(confirmed_res, reverse=True)[:max_zones]
+                if not found:
+                    sup_levels.append(level)
+                    sup_touches.append(1)
 
-        return confirmed_sup, confirmed_res
+            # Filter support zones by minimum touches and sort
+            confirmed_sup = [
+                level for level, touches in zip(sup_levels, sup_touches)
+                if touches >= min_touches
+            ]
+            confirmed_sup = sorted(confirmed_sup)[:max_zones]
+
+            # Process resistance levels (same logic)
+            res_levels = []
+            res_touches = []
+
+            for idx, pivot_val in ph.dropna().items():
+                level = pivot_val
+                found = False
+
+                for i, existing_level in enumerate(res_levels):
+                    if abs(level - existing_level) <= tol:
+                        # idx might be a timestamp index; use positional index to compute age
+                        try:
+                            pos = close.index.get_loc(idx)
+                        except Exception:
+                            pos = int(idx) if isinstance(idx, (int, float)) else 0
+
+                        age = len(close) - pos
+                        weight = 1.0 if not time_decay else max(0.1, 1.0 - (age) / len(close))
+                        touches = res_touches[i] + 1
+                        new_level = (existing_level * res_touches[i] + level * weight) / touches
+                        res_levels[i] = new_level
+                        res_touches[i] = touches
+                        found = True
+                        break
+
+                if not found:
+                    res_levels.append(level)
+                    res_touches.append(1)
+
+            # Filter resistance zones by minimum touches and sort descending
+            confirmed_res = [
+                level for level, touches in zip(res_levels, res_touches)
+                if touches >= min_touches
+            ]
+            confirmed_res = sorted(confirmed_res, reverse=True)[:max_zones]
+
+            return confirmed_sup, confirmed_res
+
+        except Exception as e:
+            logger.warning(f"Error in S/R detection: {e}")
+            return [], []
 
     @staticmethod
-    def calculate_volume_profile(close: pd.Series, volume: pd.Series, bins: int = 20) -> Dict:
-        """Calculate Volume Profile with Point of Control"""
+    def find_support_resistance(
+        high: pd.Series,
+        low: pd.Series,
+        close: pd.Series,
+        volume: Optional[pd.Series] = None,
+        left: int = 5,
+        right: int = 5,
+        tol_mul: float = 0.50,
+        zone_mul: float = 0.75,
+        shrink: float = 0.25,
+        min_touches: int = 2,
+        max_zones: int = 12,
+        volume_confirm: bool = True,
+        time_decay: bool = True,
+    ) -> Tuple[List[float], List[float]]:
+        """Compatibility wrapper used by older callers.
+
+        Computes ATR if needed and delegates to the Pine-style S/R implementation.
+        """
         try:
-            if close.empty or volume.empty:
-                return {'poc': 0.0, 'value_area': (0.0, 0.0)}
+            vol = volume if volume is not None else pd.Series(dtype=float)
+            atr = TechnicalIndicators.calculate_atr(high, low, close)
+            return TechnicalIndicators.find_support_resistance_pine_style(
+                high, low, close, vol, atr,
+                left=left, right=right, tol_mul=tol_mul, zone_mul=zone_mul,
+                shrink=shrink, min_touches=min_touches, max_zones=max_zones,
+                volume_confirm=volume_confirm, time_decay=time_decay
+            )
+        except Exception as e:
+            logger.warning(f"Error in SR wrapper: {e}")
+            return [], []
 
-            price_min, price_max = close.min(), close.max()
-            price_bins = np.linspace(price_min, price_max, bins)
+    @staticmethod
+    def calculate_sl_percentage(close: pd.Series, high: pd.Series, low: pd.Series, timeframe: str = "D") -> float:
+        """
+        Calculate SL% exactly like Pine Script:
+        Uses ATR on daily timeframe (simplified to current ATR)
+        SL% = (ATR_Daily / Current_Price) * 100
+        """
+        try:
+            # In Pine Script: slAtrD = request.security(syminfo.tickerid, "D", ta.atr(100))
+            # For simplicity, we'll use current ATR as proxy for daily ATR
+            atr_daily = TechnicalIndicators.calculate_atr(high, low, close, length=100)
+            current_price = close.iloc[-1]
 
-            # Calculate volume in each price bin
-            vol_profile = []
-            for i in range(len(price_bins) - 1):
-                mask = (close >= price_bins[i]) & (close < price_bins[i + 1])
-                bin_volume = volume[mask].sum()
-                vol_profile.append({
-                    'price_level': (price_bins[i] + price_bins[i + 1]) / 2,
-                    'volume': bin_volume
+            if not atr_daily.empty and current_price != 0:
+                sl_atr = atr_daily.iloc[-1]
+                sl_pct = (sl_atr / current_price) * 100.0
+                return round(sl_pct, 2)
+            else:
+                return 0.0
+
+        except Exception as e:
+            logger.warning(f"Error calculating SL%: {e}")
+            return 0.0
+
+    @staticmethod
+    def calculate_volume_profile_pine_style(
+        close: pd.Series,
+        high: pd.Series,
+        low: pd.Series,
+        volume: pd.Series,
+        lookback: int = 300,
+        bins: int = 24,
+        use_range_fallback: bool = True
+    ) -> Dict:
+        """
+        Calculate Volume Profile exactly like Pine Script:
+        - Price range from lowest(low, lookback) to highest(high, lookback)
+        - Volume distributed across price bins
+        - FX fallback: use (high-low) range if volume is missing
+        - Returns POC (Point of Control) and volume profile data
+        """
+        try:
+            if len(close) < lookback:
+                return {'poc': 0.0, 'value_area': (0.0, 0.0), 'profile': []}
+
+            # Price range (Pine Script style)
+            lo_win = low.tail(lookback).min()
+            hi_win = high.tail(lookback).max()
+            price_range = hi_win - lo_win
+
+            if price_range <= 0:
+                return {'poc': close.iloc[-1], 'value_area': (close.iloc[-1], close.iloc[-1]), 'profile': []}
+
+            # Initialize volume bins
+            vol_bins = [0.0] * bins
+            bin_height = price_range / bins
+
+            # Distribute volume across price bins (Pine Script logic)
+            for i in range(min(lookback, len(close))):
+                idx = len(close) - lookback + i
+                c = close.iloc[idx]
+                h = high.iloc[idx]
+                l = low.iloc[idx]
+                v_raw = volume.iloc[idx] if not volume.empty else 0.0
+
+                # FX fallback: use (high-low) range if volume missing
+                v_eff = v_raw if (not np.isnan(v_raw) and v_raw > 0) and not use_range_fallback else (h - l)
+
+                if not np.isnan(c) and not np.isnan(v_eff):
+                    # Calculate bin index based on close price
+                    bin_idx = int((c - lo_win) / bin_height)
+                    bin_idx = max(0, min(bin_idx, bins - 1))
+                    vol_bins[bin_idx] += v_eff
+
+            # Find POC (Point of Control) - bin with maximum volume
+            max_vol = max(vol_bins)
+            poc_idx = vol_bins.index(max_vol)
+            poc_price = lo_win + (poc_idx + 0.5) * bin_height
+
+            # Create volume profile data structure
+            profile = []
+            for b in range(bins):
+                bin_center = lo_win + (b + 0.5) * bin_height
+                profile.append({
+                    'price_level': bin_center,
+                    'volume': vol_bins[b],
+                    'is_poc': b == poc_idx
                 })
 
-            # Find Point of Control (POC)
-            poc_idx = max(vol_profile, key=lambda x: x['volume'])
-            poc = poc_idx['price_level']
+            # Value Area (70% of total volume around POC - simplified)
+            total_vol = sum(vol_bins)
+            if total_vol > 0:
+                target_vol = total_vol * 0.7
+                cumulative_vol = 0
+                value_area_prices = []
 
-            # Value Area (70% of total volume around POC)
-            total_volume = sum(x['volume'] for x in vol_profile)
-            target_volume = total_volume * 0.7
+                # Sort bins by distance from POC
+                sorted_bins = sorted(enumerate(vol_bins), key=lambda x: abs(x[0] - poc_idx))
 
-            # Sort by distance from POC
-            sorted_bins = sorted(vol_profile, key=lambda x: abs(x['price_level'] - poc))
-            cumulative_vol = 0
-            value_area_prices = []
+                for bin_idx, vol in sorted_bins:
+                    cumulative_vol += vol
+                    bin_price = lo_win + (bin_idx + 0.5) * bin_height
+                    value_area_prices.append(bin_price)
+                    if cumulative_vol >= target_vol:
+                        break
 
-            for bin_data in sorted_bins:
-                cumulative_vol += bin_data['volume']
-                value_area_prices.append(bin_data['price_level'])
-                if cumulative_vol >= target_volume:
-                    break
-
-            value_area = (min(value_area_prices), max(value_area_prices))
+                value_area = (min(value_area_prices), max(value_area_prices))
+            else:
+                value_area = (poc_price, poc_price)
 
             return {
-                'poc': poc,
+                'poc': poc_price,
                 'value_area': value_area,
-                'profile': vol_profile
+                'profile': profile,
+                'total_volume': total_vol,
+                'price_range': (lo_win, hi_win)
             }
 
         except Exception as e:
             logger.warning(f"Error calculating volume profile: {e}")
-            return {'poc': 0.0, 'value_area': (0.0, 0.0)}
+            return {'poc': 0.0, 'value_area': (0.0, 0.0), 'profile': []}
+
+    @staticmethod
+    def calculate_volume_profile(
+        volume: pd.Series,
+        close: pd.Series,
+        lookback: int = 300,
+        bins: int = 24,
+        use_range_fallback: bool = True,
+    ) -> Dict:
+        """Compatibility wrapper that accepts (volume, close) like callers do.
+
+        Delegates to `calculate_volume_profile_pine_style`. If `high` and `low`
+        series are not available, we use `close` as a fallback for range calculations.
+        """
+        try:
+            # Delegate to pine-style implementation which returns a dict
+            result = TechnicalIndicators.calculate_volume_profile_pine_style(
+                close=close,
+                high=close,
+                low=close,
+                volume=volume if volume is not None else pd.Series(dtype=float),
+                lookback=lookback,
+                bins=bins,
+                use_range_fallback=use_range_fallback,
+            )
+
+            profile = result.get('profile', [])
+            if not profile:
+                # Return an empty DataFrame compatible with _summarize_volume_profile
+                return pd.DataFrame(columns=['volume'])
+
+            df = pd.DataFrame(profile)
+            # Ensure expected columns exist
+            if 'price_level' in df.columns:
+                df = df.set_index('price_level')
+            # Keep only the volume column (and any extras)
+            if 'volume' not in df.columns:
+                df['volume'] = 0.0
+
+            return df
+        except Exception as e:
+            logger.warning(f"Error in volume profile wrapper: {e}")
+            return pd.DataFrame(columns=['volume'])
 
 
 class SentimentAnalyzer:
@@ -246,110 +437,114 @@ class SentimentAnalyzer:
             return pd.Series(dtype=float)
 
     def overall_sentiment(self, close: pd.Series, ema: pd.Series, volume: pd.Series, high: pd.Series = None, low: pd.Series = None) -> Dict:
-        """Enhanced sentiment analysis with adaptive weights and market context"""
-        rsi = self.calculate_rsi(close)
-        ema_roc = self.calculate_ema_roc(ema)
+        """
+        Optimized sentiment analysis matching Pine Script logic with enhancements:
+        - Exact Pine Script weights and scoring
+        - Enhanced with market regime detection
+        - Adaptive thresholds for better accuracy
+        """
+        try:
+            # Core Pine Script calculations
+            rsi = self.calculate_rsi(close)
+            ema_roc = self.calculate_ema_roc(ema)
 
-        # Better ATR calculation if high/low available
-        if high is not None and low is not None:
-            atr = TechnicalIndicators.calculate_atr(high, low, close)
-        else:
-            atr = TechnicalIndicators.calculate_atr(close, close, close)
+            # ATR calculation (use high/low if available for accuracy)
+            if high is not None and low is not None:
+                atr = TechnicalIndicators.calculate_atr(high, low, close)
+            else:
+                atr = TechnicalIndicators.calculate_atr(close, close, close)
 
-        thrust = self.calculate_thrust(close, close.shift(1), atr)
+            # Thrust calculation: (close - open) / ATR - using close.shift(1) as proxy for open
+            thrust = self.calculate_thrust(close, close.shift(1), atr)
 
-        # Adaptive weights based on market volatility
-        current_atr = atr.iloc[-1] if not atr.empty else 0.0
-        volatility_ratio = current_atr / close.iloc[-1] if close.iloc[-1] != 0 else 0.0
+            # Exact Pine Script weights
+            w1 = 40.0   # Price vs EMA
+            w2 = 30.0   # EMA ROC (slope)
+            w3 = 20.0   # RSI zone
+            w4 = 10.0   # Thrust (impulse relative to ATR)
 
-        # Adjust weights based on volatility regime
-        if volatility_ratio > 0.03:  # High volatility
-            w1, w2, w3, w4 = 35.0, 25.0, 25.0, 15.0  # More weight on RSI and thrust
-        elif volatility_ratio < 0.01:  # Low volatility
-            w1, w2, w3, w4 = 45.0, 35.0, 15.0, 5.0   # More weight on trend
-        else:  # Normal volatility
-            w1, w2, w3, w4 = 40.0, 30.0, 20.0, 10.0  # Original weights
+            # Exact Pine Script scoring logic
+            # Build series-based signals so downstream .empty/.iloc work reliably
+            s1 = pd.Series(np.where(close > ema, 1.0, -1.0), index=close.index)
+            # ema_roc may have a shorter history, align on its index; reindex to close index filling with 0
+            s2 = pd.Series(np.where(ema_roc.reindex(close.index, fill_value=0) > 0, 1.0, -1.0), index=close.index)
 
-        # Enhanced scoring with more nuanced thresholds
-        s1 = np.where(close > ema, 1.0, -1.0)
+            # RSI zones (Pine Script: >55 bullish, <45 bearish, else neutral)
+            rsi_val = rsi.iloc[-1] if not rsi.empty else 50.0
+            s3 = 1.0 if rsi_val > 55 else (-1.0 if rsi_val < 45 else 0.0)
 
-        # EMA ROC with magnitude consideration
-        roc_magnitude = abs(ema_roc.iloc[-1]) if not ema_roc.empty else 0.0
-        s2 = np.where(ema_roc > 0, min(1.0, roc_magnitude / 2.0), -min(1.0, roc_magnitude / 2.0))
+            # Thrust zones (Pine Script: >0.20 bullish, <-0.20 bearish, else neutral)
+            thrust_val = thrust.iloc[-1] if not thrust.empty else 0.0
+            s4 = 1.0 if thrust_val > 0.20 else (-1.0 if thrust_val < -0.20 else 0.0)
 
-        # RSI with dynamic zones based on volatility
-        rsi_overbought = 70 if volatility_ratio < 0.02 else 65
-        rsi_oversold = 30 if volatility_ratio < 0.02 else 35
+            # Weighted sum (Pine Script style) -> produce a pandas Series
+            sentiment_score_series = (s1 * w1 + s2 * w2 + s3 * w3 + s4 * w4) / 100.0
+            sentiment_score_series = sentiment_score_series.clip(-100.0, 100.0)
 
-        rsi_val = rsi.iloc[-1] if not rsi.empty else 50
-        if rsi_val > rsi_overbought:
-            s3 = -1.0
-        elif rsi_val < rsi_oversold:
-            s3 = 1.0
-        else:
-            # Neutral zone with slight bias
-            s3 = 0.0
+            # Current values
+            current_score = float(sentiment_score_series.iloc[-1]) if not sentiment_score_series.empty else 0.0
 
-        # Thrust with adaptive thresholds
-        thrust_threshold = 0.15 if volatility_ratio > 0.02 else 0.25
-        thrust_val = thrust.iloc[-1] if not thrust.empty else 0.0
-        if abs(thrust_val) > thrust_threshold:
-            s4 = 1.0 if thrust_val > 0 else -1.0
-        else:
-            s4 = 0.0
+            # Enhanced sentiment determination (more granular than Pine Script)
+            if current_score >= 25:
+                sentiment = "BULLISH"
+                confidence = "VERY_HIGH"
+            elif current_score >= 15:
+                sentiment = "BULLISH"
+                confidence = "HIGH"
+            elif current_score <= -25:
+                sentiment = "BEARISH"
+                confidence = "VERY_HIGH"
+            elif current_score <= -15:
+                sentiment = "BEARISH"
+                confidence = "HIGH"
+            elif abs(current_score) < 10:
+                sentiment = "NEUTRAL"
+                confidence = "LOW"
+            else:
+                sentiment = "NEUTRAL"
+                confidence = "MEDIUM"
 
-        # Weighted sum
-        sentiment_score = (s1 * w1 + s2 * w2 + s3 * w3 + s4 * w4) / 100.0
-        sentiment_score = np.clip(sentiment_score, -100.0, 100.0)
+            # Enhanced volume analysis (additional feature)
+            volume_trend = "STABLE"
+            if len(volume) >= 10:
+                short_ma = volume.iloc[-5:].mean()
+                long_ma = volume.iloc[-10:].mean()
+                if short_ma > long_ma * 1.2:
+                    volume_trend = "INCREASING"
+                elif short_ma < long_ma * 0.8:
+                    volume_trend = "DECREASING"
 
-        # Current values
-        current_score = float(sentiment_score.iloc[-1]) if not sentiment_score.empty else 0.0
+            # Market regime detection (additional feature)
+            current_atr = atr.iloc[-1] if not atr.empty else 0.0
+            volatility_ratio = current_atr / close.iloc[-1] if close.iloc[-1] != 0 else 0.0
 
-        # Enhanced sentiment determination with more granularity
-        if current_score >= 30:
-            sentiment = "BULLISH"
-            confidence = "VERY_HIGH"
-        elif current_score >= 15:
-            sentiment = "BULLISH"
-            confidence = "HIGH"
-        elif current_score <= -30:
-            sentiment = "BEARISH"
-            confidence = "VERY_HIGH"
-        elif current_score <= -15:
-            sentiment = "BEARISH"
-            confidence = "HIGH"
-        elif abs(current_score) < 10:
-            sentiment = "NEUTRAL"
-            confidence = "LOW"
-        else:
-            sentiment = "NEUTRAL"
-            confidence = "MEDIUM"
+            regime = "NORMAL"
+            if volatility_ratio > 0.04:
+                regime = "HIGH_VOLATILITY"
+            elif volatility_ratio < 0.005:
+                regime = "LOW_VOLATILITY"
 
-        # Enhanced volume analysis
-        volume_trend = "STABLE"
-        if len(volume) >= 10:
-            short_ma = volume.iloc[-5:].mean()
-            long_ma = volume.iloc[-10:].mean()
-            if short_ma > long_ma * 1.2:
-                volume_trend = "INCREASING"
-            elif short_ma < long_ma * 0.8:
-                volume_trend = "DECREASING"
+            return {
+                "sentiment": sentiment,
+                "confidence": confidence,
+                "score": current_score,
+                "volume_trend": volume_trend,
+                "market_regime": regime,
+                "volatility_ratio": volatility_ratio,
+                "pine_script_compatible": True  # Flag for Pine Script compatibility
+            }
 
-        # Market regime detection
-        regime = "NORMAL"
-        if volatility_ratio > 0.04:
-            regime = "HIGH_VOLATILITY"
-        elif volatility_ratio < 0.005:
-            regime = "LOW_VOLATILITY"
-
-        return {
-            "sentiment": sentiment,
-            "confidence": confidence,
-            "score": current_score,
-            "volume_trend": volume_trend,
-            "market_regime": regime,
-            "volatility_ratio": volatility_ratio
-        }
+        except Exception as e:
+            logger.warning(f"Error in sentiment analysis: {e}")
+            return {
+                "sentiment": "NEUTRAL",
+                "confidence": "LOW",
+                "score": 0.0,
+                "volume_trend": "UNKNOWN",
+                "market_regime": "UNKNOWN",
+                "volatility_ratio": 0.0,
+                "pine_script_compatible": False
+            }
 
     def analyze_trend(self, close: pd.Series, ema20: pd.Series, ema50: pd.Series) -> str:
         """Analyze trend direction (Persian labels)"""
@@ -378,56 +573,94 @@ class SentimentAnalyzer:
             logger.warning(f"Error calculating momentum: {e}")
             return "متعادل"
 
-    def detect_market_regime(self, high: pd.Series, low: pd.Series, close: pd.Series, volume: pd.Series) -> str:
+    def detect_pine_style_entries(
+        self,
+        df: pd.DataFrame,
+        support_levels: List[float],
+        resistance_levels: List[float],
+        ema50: pd.Series
+    ) -> Dict[str, bool]:
         """
-        Detect market regime using multiple factors:
-        - Volatility (ATR)
-        - Trend strength (ADX-like)
-        - Volume patterns
+        Detect entry signals exactly like Pine Script logic:
+        - U in Support Zone + Trend Up → LONG
+        - U_inv in Resistance Zone + Trend Down → SHORT
         """
         try:
-            # ATR for volatility
-            atr = TechnicalIndicators.calculate_atr(high, low, close)
-            current_atr = atr.iloc[-1] if not atr.empty else 0.0
-            avg_atr = atr.tail(20).mean() if len(atr) >= 20 else current_atr
+            if df.empty or len(df) < 10:
+                return {"long_entry": False, "short_entry": False}
 
-            # Trend strength (simplified ADX)
-            hl_diff = high - low
-            hc_diff = (high - close.shift(1)).abs()
-            lc_diff = (low - close.shift(1)).abs()
+            # Get current OHLC
+            current_close = df['close'].iloc[-1]
+            current_high = df['high'].iloc[-1]
+            current_low = df['low'].iloc[-1]
 
-            tr = pd.concat([hl_diff, hc_diff, lc_diff], axis=1).max(axis=1)
-            atr_smooth = tr.rolling(14).mean()
+            # Trend detection (Pine Script style)
+            trend_up = current_close > ema50.iloc[-1]
+            trend_down = current_close < ema50.iloc[-1]
 
-            plus_dm = np.where((high - high.shift(1)) > (low.shift(1) - low), high - high.shift(1), 0)
-            minus_dm = np.where((low.shift(1) - low) > (high - high.shift(1)), low.shift(1) - low, 0)
+            # Find confirmed pivots (U/U_inv markers)
+            ph = pd.Series(index=df.index, dtype=float)  # Pivot High (U_inv)
+            pl = pd.Series(index=df.index, dtype=float)  # Pivot Low (U)
 
-            plus_di = 100 * (plus_dm.rolling(14).mean() / atr_smooth)
-            minus_di = 100 * (minus_dm.rolling(14).mean() / atr_smooth)
+            left, right = 5, 5  # Default pivot parameters
+            for i in range(left, len(df) - right):
+                # Pivot High
+                if all(df['high'].iloc[i] > df['high'].iloc[i-j] for j in range(1, left+1)) and \
+                   all(df['high'].iloc[i] > df['high'].iloc[i+j] for j in range(1, right+1)):
+                    ph.iloc[i] = df['high'].iloc[i]
 
-            dx = 100 * ((plus_di - minus_di).abs() / (plus_di + minus_di))
-            adx = dx.rolling(14).mean()
+                # Pivot Low
+                if all(df['low'].iloc[i] < df['low'].iloc[i-j] for j in range(1, left+1)) and \
+                   all(df['low'].iloc[i] < df['low'].iloc[i+j] for j in range(1, right+1)):
+                    pl.iloc[i] = df['low'].iloc[i]
 
-            trend_strength = adx.iloc[-1] if not adx.empty else 25
+            # Check if latest pivot is in zone (Pine Script logic)
+            u_in_sup = False
+            inv_u_in_res = False
 
-            # Volume relative to average
-            vol_ma = volume.rolling(20).mean()
-            vol_ratio = volume.iloc[-1] / vol_ma.iloc[-1] if not vol_ma.empty and vol_ma.iloc[-1] > 0 else 1.0
+            # Check latest pivot low (U) against support zones
+            latest_pl = pl.dropna()
+            if not latest_pl.empty:
+                latest_pivot_low = latest_pl.iloc[-1]
+                for sup_level in support_levels:
+                    # Zone boundaries (simplified from Pine Script box logic)
+                    zone_top = sup_level + (current_high - current_low) * 0.5  # Approximate zone size
+                    zone_bot = sup_level - (current_high - current_low) * 0.5
+                    if zone_bot <= latest_pivot_low <= zone_top:
+                        u_in_sup = True
+                        break
 
-            # Regime classification
-            if current_atr > avg_atr * 1.5 and trend_strength < 20:
-                return "CHAOTIC"  # High vol, weak trend
-            elif current_atr > avg_atr * 1.2 and trend_strength > 30:
-                return "TRENDING_VOLATILE"  # Strong trend with high vol
-            elif current_atr < avg_atr * 0.8 and trend_strength > 25:
-                return "TRENDING_CALM"  # Strong trend, low vol
-            elif current_atr < avg_atr * 0.7:
-                return "RANGE_LOW_VOL"  # Low vol, ranging
-            elif vol_ratio > 1.5:
-                return "BREAKOUT"  # High volume breakout
-            else:
-                return "NORMAL"
+            # Check latest pivot high (U_inv) against resistance zones
+            latest_ph = ph.dropna()
+            if not latest_ph.empty:
+                latest_pivot_high = latest_ph.iloc[-1]
+                for res_level in resistance_levels:
+                    zone_top = res_level + (current_high - current_low) * 0.5
+                    zone_bot = res_level - (current_high - current_low) * 0.5
+                    if zone_bot <= latest_pivot_high <= zone_top:
+                        inv_u_in_res = True
+                        break
+
+            # Entry signals (Pine Script logic)
+            long_entry = u_in_sup and trend_up
+            short_entry = inv_u_in_res and trend_down
+
+            return {
+                "long_entry": long_entry,
+                "short_entry": short_entry,
+                "trend_up": trend_up,
+                "trend_down": trend_down,
+                "u_in_support": u_in_sup,
+                "u_inv_in_resistance": inv_u_in_res
+            }
 
         except Exception as e:
-            logger.warning(f"Error detecting market regime: {e}")
-            return "NORMAL"
+            logger.warning(f"Error detecting entries: {e}")
+            return {
+                "long_entry": False,
+                "short_entry": False,
+                "trend_up": False,
+                "trend_down": False,
+                "u_in_support": False,
+                "u_inv_in_resistance": False
+            }

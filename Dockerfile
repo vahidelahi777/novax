@@ -20,8 +20,14 @@ COPY . .
 # Create necessary directories
 RUN mkdir -p logs data models
 
-# Set permissions
-RUN chmod +x scripts/*.sh
+# Set permissions (only make .sh files executable if they exist)
+RUN if [ -d scripts ]; then \
+            for f in scripts/*; do \
+                case "$f" in \
+                    *.sh) chmod +x "$f" ;; \
+                esac; \
+            done; \
+        fi
 
 # Expose port if needed (for health checks)
 EXPOSE 8000

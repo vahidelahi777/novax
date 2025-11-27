@@ -16,6 +16,7 @@ from app.config import APIConfig, RedisConfig, TelegramConfig
 from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
+from app.outcome_monitor import OutcomeMonitor
 from app.market_hours import MarketHours
 from app.scheduler import AsyncDailyScheduler
 
@@ -115,6 +116,24 @@ class TradingBot:
         logger.info(f"Trading bot initialized for: {symbols}")
         logger.info(f"Timeframe: {interval}")
 
+    async def start_pending_monitors(self):
+        """
+        Start monitoring any unresolved signals already present in Redis.
+        This helps when the process restarts to resume tracking.
+        """
+        try:
+            signals = self.signal_logger.get_all_signals_redis()
+            outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key)
+            for s in signals:
+                sid = s.get('signal_id')
+                if sid and s.get('outcome') is None:
+                    try:
+                        asyncio.create_task(outcome_monitor.monitor_signal_by_id(sid, telegram_notifier=self.telegram))
+                    except Exception:
+                        logger.debug("Failed to start monitor for signal id=%s", sid)
+        except Exception as e:
+            logger.debug("Error starting pending monitors: %s", e)
+
     # ------------------------------------------------------
     async def test_connections(self):
         logger.info("Testing connections...")
@@ -155,12 +174,27 @@ class TradingBot:
             if not analysis:
                 return False
 
+            # Cache full analysis to Redis (if cache enabled) for later inspection
+            try:
+                if self.cache and self.cache.enabled:
+                    import json as _json
+                    ts = datetime.utcnow().isoformat()
+                    key = f"analysis:latest:{symbol}"
+                    body_key = f"analysis:{symbol}:{ts}"
+                    self.cache.set(key, _json.dumps(analysis), ex=60 * 60 * 24)
+                    self.cache.set(body_key, _json.dumps(analysis), ex=60 * 60 * 48)
+            except Exception:
+                logger.debug("Failed to cache analysis")
+
             if self.signal_generator.should_send_signal(analysis):
                 msg = self.signal_generator.generate_signal_message(analysis)
-                success = await self.telegram.send_signal(msg)
+                message_id = await self.telegram.send_signal(msg)
+
+                success = message_id is not None
 
                 if success:
-                    self.signal_logger.log_signal({
+                    # Log signal in Redis & SQLite and get signal_id for monitoring
+                    signal_id = self.signal_logger.log_signal({
                         "symbol": symbol,
                         "entry_time": datetime.utcnow().isoformat(),
                         "entry_price": analysis["price"]["current"],
@@ -169,7 +203,16 @@ class TradingBot:
                         "target2": analysis["signal"].get("take_profit", (None, None))[1],
                         "signal_type": analysis["signal"]["type"],
                         "confidence": analysis["sentiment"]["confidence"],
-                    })
+                    }, message_id=str(message_id))
+
+                    # Spawn an async monitor task for this signal (best-effort)
+                    try:
+                        outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key)
+                        # run but don't await
+                        if signal_id:
+                            asyncio.create_task(outcome_monitor.monitor_signal_by_id(signal_id, telegram_notifier=self.telegram))
+                    except Exception:
+                        logger.debug("Failed to start per-signal outcome monitor")
 
                 return success
 
@@ -236,6 +279,12 @@ async def main_with_scheduler():
     if not ok:
         logger.error("Startup failed — check API keys and Telegram")
         return
+
+    # Resume any pending monitors from previous runs so tracking continues until finish
+    try:
+        await bot.start_pending_monitors()
+    except Exception as e:
+        logger.debug("Failed to start pending monitors: %s", e)
 
     # Scheduler job
     async def daily_job():

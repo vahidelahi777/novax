@@ -53,20 +53,21 @@ class TelegramNotifier:
         target_chat = chat_id or self.chat_id
 
         try:
-            await self.bot.send_message(
+            msg = await self.bot.send_message(
                 chat_id=target_chat,
                 text=message,
                 parse_mode=parse_mode
             )
-            logger.info(f"Message sent to Telegram chat: {target_chat}")
-            return True
-            
+            logger.info(f"Message sent to Telegram chat: {target_chat} (message_id={getattr(msg, 'message_id', None)})")
+            # return the message object id for persistence
+            return getattr(msg, 'message_id', None)
+
         except TelegramError as e:
             logger.error(f"Telegram error: {e}")
-            return False
+            return None
         except Exception as e:
             logger.error(f"Error sending message: {e}", exc_info=True)
-            return False
+            return None
     
     async def send_signal(self, signal_message: str) -> bool:
         """
@@ -88,7 +89,7 @@ class TelegramNotifier:
         formatted_message = f"🚨 **ERROR** 🚨\n\n{error_message}"
         return await self.send_message(formatted_message)
 
-    async def send_startup(self, startup_message: str) -> bool:
+    async def send_startup(self, startup_message: str) -> Optional[int]:
         """
         Send startup/deploy notification.
         If startup_chat_id is set → send there, otherwise fallback to main chat_id.
