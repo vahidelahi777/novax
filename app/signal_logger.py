@@ -95,11 +95,11 @@ class SignalLogger:
             except TypeError:
                 payload = json.dumps(signal_data, default=json_safe)
 
-            # Store summary and create an empty events list key for atomic appends later
+            # Store summary and keep ordered list of signal ids.
+            # We don't create the events list here (RPUSH with no values errors);
+            # events list will be created on first event append in update_outcome.
             pipe = self.redis.pipeline()
             pipe.set(key, payload)
-            # ensure events list exists (no-op if it does)
-            pipe.rpush(events_key, *[])  # safe no-op
             pipe.rpush(REDIS_LIST, sid)
             pipe.execute()
             return sid
@@ -140,7 +140,7 @@ class SignalLogger:
             logger.exception("Error fetching events list for %s", signal_id)
             return []
 
-    def update_outcome(self, signal_id: str, outcome: str, close_time: str, close_price: float, duration: int, reason: str, force: bool = False):
+    def update_outcome(self, signal_id: str, outcome: str, close_time: str, close_price: float, duration: int, reason: str, force: bool = False, hit_target: Optional[str] = None, max_reached_pct: Optional[float] = None):
         """
         Append an event to the signal's event history and set/override the outcome based on policy.
 
@@ -159,6 +159,8 @@ class SignalLogger:
                 'close_price': close_price,
                 'duration': duration,
                 'reason': reason,
+                'hit_target': hit_target,
+                'max_reached_pct': max_reached_pct,
             }
 
             events_key = f"signal:events:{signal_id}"
@@ -203,6 +205,17 @@ class SignalLogger:
 
             key = f"signal:{signal_id}"
             pipe.set(key, summary_payload)
+            # Also update the last event in the Redis events list with enriched fields
+            try:
+                events_key = f"signal:events:{signal_id}"
+                # Get the length of the events list
+                events_len = self.redis.llen(events_key)
+                if events_len > 0:
+                    # Update the last event (index -1) with the enriched event
+                    enriched_event_payload = json.dumps(event, default=json_safe)
+                    pipe.lset(events_key, -1, enriched_event_payload)
+            except Exception:
+                logger.exception("Failed to update enriched event in Redis list")
             pipe.execute()
             return True
         except Exception as e:

@@ -135,6 +135,20 @@ class IndicatorConfig:
 
 
 @dataclass
+class SignalLoggerConfig:
+    """Signal logging configuration"""
+    outcome_policy: str
+
+    @classmethod
+    def from_env(cls) -> 'SignalLoggerConfig':
+        """Load signal logger configuration from environment variables"""
+        policy = os.getenv('SIGNAL_OUTCOME_POLICY', 'first')
+        if policy not in ['first', 'last', 'record']:
+            raise ValueError(f"Invalid outcome_policy: {policy}. Must be 'first', 'last', or 'record'")
+        return cls(outcome_policy=policy)
+
+
+@dataclass
 class SignalConfig:
     """Trading signal threshold configuration"""
     buy_confidence_threshold: float
@@ -181,6 +195,7 @@ class Config:
         self.model = ModelConfig.from_env()
         self.indicators = IndicatorConfig.from_env()
         self.signals = SignalConfig.from_env()
+        self.signal_logger = SignalLoggerConfig.from_env()
     
     def validate(self) -> bool:
         """

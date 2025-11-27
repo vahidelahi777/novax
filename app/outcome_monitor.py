@@ -149,18 +149,9 @@ class OutcomeMonitor:
                     close_price,
                     int((pd.to_datetime(close_time) - pd.to_datetime(s.get('entry_time'))).total_seconds() // 60) if s.get('entry_time') else None,
                     reason,
+                    hit_target=hit_target,
+                    max_reached_pct=max_reached_pct,
                 )
-
-                # Also, store additional fields on the last appended event by reloading and updating
-                try:
-                    sig = self.signal_logger.get_signal(signal_id)
-                    if sig and sig.get('events'):
-                        sig['events'][-1]['hit_target'] = hit_target
-                        sig['events'][-1]['max_reached_pct'] = max_reached_pct
-                        # persist
-                        self.signal_logger.redis.set(f"signal:{signal_id}", json.dumps(sig))
-                except Exception:
-                    pass
 
                 # do not break — continue monitoring to capture subsequent events
 

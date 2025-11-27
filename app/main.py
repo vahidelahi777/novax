@@ -12,7 +12,7 @@ import os
 
 from app.signal_logger import SignalLogger
 from app.cache import MarketDataCache
-from app.config import APIConfig, RedisConfig, TelegramConfig
+from app.config import APIConfig, RedisConfig, TelegramConfig, SignalLoggerConfig
 from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
@@ -73,6 +73,7 @@ class TradingBot:
             self.telegram_config = TelegramConfig.from_env()
             self.api_config = APIConfig.from_env()
             self.redis_config = RedisConfig.from_env()
+            self.signal_logger_config = SignalLoggerConfig.from_env()
         except ValueError as e:
             logger.error(f"Configuration error: {e}")
             raise
@@ -107,6 +108,7 @@ class TradingBot:
             redis_host=self.redis_config.host,
             redis_port=self.redis_config.port,
             redis_db=self.redis_config.db,
+            outcome_policy=self.signal_logger_config.outcome_policy,
         )
 
         self.symbols = symbols
