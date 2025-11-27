@@ -129,6 +129,7 @@ class SignalGenerator:
 
             # 1) EMA bias
             trend_side = self._trend_bias(close, ema_20, ema_50)
+            logger.info(f"Trend analysis: {trend_side}")
 
             if trend_side is None:
                 signal_block = self._empty_signal_block("NO_TREND")
@@ -136,6 +137,7 @@ class SignalGenerator:
             else:
                 # 2) liquidity sweep (swing-based)
                 liquidity = self._detect_liquidity_swings(df_local, trend_side)
+                logger.info(f"Liquidity sweep: {liquidity['sweep']}")
 
                 if not liquidity["sweep"]:
                     signal_block = self._empty_signal_block("NO_LIQUIDITY_GRAB")
@@ -148,6 +150,7 @@ class SignalGenerator:
                         ema50=ema_50,
                         atr=atr,
                     )
+                    logger.info(f"EMA pullback: {pullback['valid']}")
 
                     if not pullback["valid"]:
                         signal_block = self._empty_signal_block("NO_EMA_PULLBACK_REJECTION")
