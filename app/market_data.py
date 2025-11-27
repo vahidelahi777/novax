@@ -172,6 +172,11 @@ class MarketDataFetcher:
                 if col in df.columns:
                     df[col] = pd.to_numeric(df[col], errors="coerce")
 
+            # Ensure volume column exists (add dummy volume if missing)
+            if "volume" not in df.columns:
+                df["volume"] = 1000000  # Default volume
+                logger.info(f"Added dummy volume for {symbol}")
+
             # Parse datetime and sort ascending
             ts_col = "datetime" if "datetime" in df.columns else "time"
             df[ts_col] = pd.to_datetime(df[ts_col], errors="coerce", utc=True)

@@ -27,7 +27,13 @@ def test_market_data():
             print(f"✅ Data fetched: {len(df)} records")
             print(f"📅 Date range: {df.index.min()} to {df.index.max()}")
             print(f"💰 Price range: {df['close'].min():.2f} - {df['close'].max():.2f}")
-            print(f"📊 Volume: {df['volume'].sum()}")
+            
+            # Check volume data
+            if 'volume' in df.columns:
+                print(f"📊 Volume available: {df['volume'].sum()}")
+            else:
+                print("⚠️ No volume data in response")
+                
             print(f"🔍 Sample data:")
             print(df.head(3))
         else:
