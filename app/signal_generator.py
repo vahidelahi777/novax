@@ -76,9 +76,14 @@ class SignalGenerator:
                 logger.error("%s missing required columns: %s", symbol, ", ".join(sorted(missing)))
                 return None
 
+            logger.info(f"DataFrame columns: {list(df_local.columns)}")
+            logger.info(f"DataFrame shape: {df_local.shape}")
+
             if "volume" not in df_local.columns:
                 logger.warning("%s has no volume data, using dummy volume", symbol)
                 df_local["volume"] = 1_000_000
+            else:
+                logger.info(f"Volume data available: {df_local['volume'].iloc[0]}")
 
             close = df_local["close"]
             high = df_local["high"]
