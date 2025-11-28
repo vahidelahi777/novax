@@ -4,7 +4,7 @@ Handles all database operations for signals, market data, and ML models
 """
 
 import logging
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, Optional, Any
 from datetime import datetime, date
 from decimal import Decimal
 import json

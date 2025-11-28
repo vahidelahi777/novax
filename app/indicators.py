@@ -305,11 +305,11 @@ class TechnicalIndicators:
                 idx = len(close) - lookback + i
                 c = close.iloc[idx]
                 h = high.iloc[idx]
-                l = low.iloc[idx]
+                low_val = low.iloc[idx]
                 v_raw = volume.iloc[idx] if not volume.empty else 0.0
 
                 # FX fallback: use (high-low) range if volume missing
-                v_eff = v_raw if (not np.isnan(v_raw) and v_raw > 0) and not use_range_fallback else (h - l)
+                v_eff = v_raw if (not np.isnan(v_raw) and v_raw > 0) and not use_range_fallback else (h - low_val)
 
                 if not np.isnan(c) and not np.isnan(v_eff):
                     # Calculate bin index based on close price

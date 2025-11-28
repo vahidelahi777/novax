@@ -5,7 +5,7 @@ Provides MarketHours with a simple is_market_open check used by the bot.
 This is intentionally lightweight for portability in tests and containers.
 """
 
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 
 
 class MarketHours:
