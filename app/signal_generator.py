@@ -471,16 +471,17 @@ class SignalGenerator:
             logger.info("EMA pullback failed: price too far from EMA50")
             return {"valid": False, "rejection_idx": None}
 
-        if trend == "LONG":
-            valid = True  # Temporarily skip rejection check for testing signal generation
-            logger.info(f"Bullish rejection check: {valid} (skipped for testing)")
-        else:
-            valid = self._is_bearish_rejection(df)
-            logger.info(f"Bearish rejection check: {valid}")
+        # Only EMA50 proximity required for now; skip all other checks
+        # if trend == "LONG":
+        #     valid = True  # Temporarily skip rejection check for testing signal generation
+        #     logger.info(f"Bullish rejection check: {valid} (skipped for testing)")
+        # else:
+        #     valid = self._is_bearish_rejection(df)
+        #     logger.info(f"Bearish rejection check: {valid}")
 
         return {
-            "valid": bool(valid),
-            "rejection_idx": df.index[-1] if valid else None,
+            "valid": True,
+            "rejection_idx": df.index[-1],
         }
 
     @staticmethod
