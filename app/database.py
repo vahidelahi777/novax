@@ -123,6 +123,15 @@ class MLModelPrediction(Base):
 
 
 class DatabaseManager:
+    def get_last_market_data_timestamp(self, symbol: str, timeframe: str):
+        """Get the latest timestamp for a symbol/timeframe in market_data."""
+        try:
+            with self.get_session() as session:
+                result = session.query(MarketData.timestamp).filter_by(symbol=symbol, timeframe=timeframe).order_by(MarketData.timestamp.desc()).first()
+                return result[0] if result else None
+        except Exception as e:
+            logger.error(f"Failed to get last market_data timestamp: {e}")
+            return None
     """PostgreSQL database manager for Novax"""
 
     def __init__(
@@ -225,16 +234,21 @@ class DatabaseManager:
             return False
 
     def save_market_data(self, symbol: str, df: pd.DataFrame, timeframe: str) -> bool:
-        """Save market data to database"""
+        """Save market data to database, skipping duplicates (timestamp+symbol+timeframe)."""
         try:
             with self.get_session() as session:
-                records = []
+                new_records = 0
                 for idx, row in df.iterrows():
                     # Convert timestamp
                     if hasattr(idx, "timestamp"):
                         ts = pd.to_datetime(idx)
                     else:
                         ts = pd.to_datetime(row.name) if hasattr(row, "name") else pd.to_datetime(idx)
+
+                    # Check for duplicate
+                    exists = session.query(MarketData).filter_by(symbol=symbol, timeframe=timeframe, timestamp=ts).first()
+                    if exists:
+                        continue
 
                     record = MarketData(
                         symbol=symbol,
@@ -246,20 +260,11 @@ class DatabaseManager:
                         volume=Decimal(str(row["volume"])) if "volume" in row else None,
                         timeframe=timeframe,
                     )
-                    records.append(record)
-
-                # Bulk insert with conflict resolution
-                for record in records:
-                    existing = (
-                        session.query(MarketData)
-                        .filter_by(symbol=record.symbol, timestamp=record.timestamp, timeframe=record.timeframe)
-                        .first()
-                    )
-                    if not existing:
-                        session.add(record)
+                    session.add(record)
+                    new_records += 1
 
                 session.commit()
-                logger.info(f"Saved {len(records)} market data records for {symbol}")
+                logger.info(f"Saved {new_records} new market data records for {symbol}")
                 return True
         except Exception as e:
             logger.error(f"Failed to save market data: {e}")

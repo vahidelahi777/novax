@@ -176,16 +176,28 @@ class TradingBot:
                 logger.info(f"⏸️ Market closed for {symbol}")
                 return True
 
-            # Fetch data (increased outputsize for better historical analysis)
-            df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=500)
-            if df is None or len(df) < 60:
-                logger.warning(f"Not enough data for {symbol}")
+            # Best practice: bulk fetch only if DB is empty, otherwise incremental fetch
+            last_ts = self.database.get_last_market_data_timestamp(symbol, self.interval)
+            if last_ts is None:
+                # Bulk fetch (first run or gap)
+                logger.info(f"No market data for {symbol} {self.interval}, bulk fetching 500 candles...")
+                df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=500)
+            else:
+                # Incremental fetch: only new candles
+                logger.info(f"Last market data for {symbol} {self.interval}: {last_ts}, fetching new candles...")
+                # TwelveData API does not support start_date, so fetch small batch and filter
+                df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=5)
+                if df is not None:
+                    df = df[df.index > last_ts]
+
+            if df is None or len(df) == 0:
+                logger.warning(f"No new data for {symbol}")
                 return False
 
-            # Save market data to database for historical analysis
+            # Save only new market data to database
             try:
                 self.database.save_market_data(symbol, df, self.interval)
-                logger.debug(f"Saved {len(df)} market data records for {symbol}")
+                logger.debug(f"Saved {len(df)} new market data records for {symbol}")
             except Exception as e:
                 logger.warning(f"Failed to save market data for {symbol}: {e}")
 
@@ -287,7 +299,7 @@ class TradingBot:
         logger.info(f"Cycle done: {done}/{len(results)} processed")
 
     # ------------------------------------------------------
-    async def run_continuous(self, interval_minutes=5):
+    async def run_continuous(self, interval_minutes=1):
         self.running = True
 
         # startup message → goes to startup channel if set
