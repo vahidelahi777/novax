@@ -29,8 +29,38 @@ def analyze_current_conditions():
 
         # Get recent market data
         market_data = db.get_market_data_for_ml('XAU/USD', days_back=1)
-        if len(market_data) < 100:
+
+        # Normalize column names (DB uses *_price) and ensure required fields exist
+        if market_data.empty:
             print("❌ Not enough market data")
+            return
+
+        # Lowercase all columns for robustness
+        market_data.columns = [c.lower() for c in market_data.columns]
+
+        # Map possible source columns to required names
+        col_map = {
+            "open_price": "open",
+            "high_price": "high",
+            "low_price": "low",
+            "close_price": "close",
+            "open": "open",
+            "high": "high",
+            "low": "low",
+            "close": "close",
+        }
+        for src, dst in col_map.items():
+            if src in market_data.columns:
+                market_data[dst] = market_data[src]
+
+        # Set index if timestamp present
+        ts_col = next((c for c in ["timestamp", "time", "datetime", "date"] if c in market_data.columns), None)
+        if ts_col:
+            market_data = market_data.set_index(ts_col)
+
+        missing = {"open", "high", "low", "close"} - set(market_data.columns)
+        if len(market_data) < 100 or missing:
+            print(f"❌ Not enough market data or missing columns: {', '.join(sorted(missing))}")
             return
 
         print(f"📊 Data points: {len(market_data)}")

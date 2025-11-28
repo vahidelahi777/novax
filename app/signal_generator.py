@@ -30,10 +30,10 @@ class RiskConfig:
     atr_sl_multiplier: float = 1.5       # چند برابر ATR برای SL پشت سویینگ نقدینگی
     atr_tp1_multiplier: float = 2.0      # چند برابر ATR برای TP1
     atr_tp2_multiplier: float = 3.0      # چند برابر ATR برای TP2
-    min_rr: float = 1.5                  # حداقل ریسک به ریوارد قابل قبول
+    min_rr: float = 1.2                  # حداقل ریسک به ریوارد قابل قبول (relaxed for testing)
     min_bars: int = 80                   # حداقل کندل برای تحلیل
-    ema_pullback_atr_factor: float = 0.3 # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR
-    liquidity_lookback: int = 30         # تعداد کندل برای تشخیص سویینگ نقدینگی
+    ema_pullback_atr_factor: float = 0.5 # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (relaxed)
+    liquidity_lookback: int = 50         # تعداد کندل برای تشخیص سویینگ نقدینگی (increased)
     bos_lookback: int = 10               # تعداد کندل قبل از rejection برای BOS
     ssl_period: int = 10                 # پریود SSL
     use_percent_targets: bool = False    # اگر True باشد از درصد استفاده می‌کند نه ATR
