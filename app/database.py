@@ -10,7 +10,7 @@ from decimal import Decimal
 import json
 
 import pandas as pd
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, Numeric, Text, Date, ForeignKey, Index, func, case
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, Numeric, Text, Date, ForeignKey, Index, func, case, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session, relationship
 from sqlalchemy.pool import QueuePool
@@ -85,7 +85,10 @@ class MarketData(Base):
     timeframe = Column(String(10), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    __table_args__ = (Index("idx_market_data_symbol_timestamp", "symbol", "timestamp"),)
+    __table_args__ = (
+        Index("idx_market_data_symbol_timestamp", "symbol", "timestamp"),
+        UniqueConstraint("symbol", "timeframe", "timestamp", name="uq_market_data_symbol_timeframe_timestamp"),
+    )
 
 
 class TradingPerformance(Base):
@@ -128,7 +131,19 @@ class DatabaseManager:
         try:
             with self.get_session() as session:
                 result = session.query(MarketData.timestamp).filter_by(symbol=symbol, timeframe=timeframe).order_by(MarketData.timestamp.desc()).first()
-                return result[0] if result else None
+                if not result:
+                    return None
+                ts = result[0]
+                # Normalize to naive datetime (UTC assumed)
+                try:
+                    import pandas as _pd
+
+                    ts_pd = _pd.to_datetime(ts)
+                    if getattr(ts_pd, "tzinfo", None) is not None:
+                        ts_pd = ts_pd.tz_convert(None)
+                    return ts_pd
+                except Exception:
+                    return ts
         except Exception as e:
             logger.error(f"Failed to get last market_data timestamp: {e}")
             return None
@@ -238,30 +253,101 @@ class DatabaseManager:
         try:
             with self.get_session() as session:
                 new_records = 0
+                # Prepare list of row dicts and timezone-normalized timestamps
+                rows = []
                 for idx, row in df.iterrows():
-                    # Convert timestamp
                     if hasattr(idx, "timestamp"):
                         ts = pd.to_datetime(idx)
                     else:
-                        ts = pd.to_datetime(row.name) if hasattr(row, "name") else pd.to_datetime(idx)
-
-                    # Check for duplicate
-                    exists = session.query(MarketData).filter_by(symbol=symbol, timeframe=timeframe, timestamp=ts).first()
-                    if exists:
-                        continue
-
-                    record = MarketData(
-                        symbol=symbol,
-                        timestamp=ts,
-                        open_price=Decimal(str(row["open"])),
-                        high_price=Decimal(str(row["high"])),
-                        low_price=Decimal(str(row["low"])),
-                        close_price=Decimal(str(row["close"])),
-                        volume=Decimal(str(row["volume"])) if "volume" in row else None,
-                        timeframe=timeframe,
+                        ts = pd.to_datetime(idx)
+                    try:
+                        # Convert tz aware to naive for storage/comparison
+                        if getattr(ts, "tzinfo", None) is not None:
+                            ts = ts.tz_convert(None)
+                    except Exception:
+                        try:
+                            ts = ts.tz_localize(None)
+                        except Exception:
+                            pass
+                    rows.append(
+                        {
+                            "symbol": symbol,
+                            "timestamp": ts,
+                            "open_price": Decimal(str(row["open"])),
+                            "high_price": Decimal(str(row["high"])),
+                            "low_price": Decimal(str(row["low"])),
+                            "close_price": Decimal(str(row["close"])),
+                            "volume": Decimal(str(row["volume"])) if "volume" in row else None,
+                            "timeframe": timeframe,
+                        }
                     )
-                    session.add(record)
-                    new_records += 1
+                # Build timestamp list from df (normalized to naive UTC)
+                timestamps = []
+                for idx, _ in df.iterrows():
+                    if hasattr(idx, "timestamp"):
+                        ts = pd.to_datetime(idx)
+                    else:
+                        ts = pd.to_datetime(idx)
+                    # Normalize tz -> naive (UTC) for DB comparisons
+                    try:
+                        if getattr(ts, "tzinfo", None) is not None:
+                            ts = ts.tz_convert(None)
+                    except Exception:
+                        # pandas returns Timestamp with tz-aware conversion method
+                        try:
+                            ts = ts.tz_localize(None)
+                        except Exception:
+                            pass
+                    timestamps.append(ts)
+
+                # Query existing timestamps in one go
+                existing_rows = (
+                    session.query(MarketData.timestamp)
+                    .filter(MarketData.symbol == symbol, MarketData.timeframe == timeframe, MarketData.timestamp.in_(timestamps))
+                    .all()
+                )
+                existing_ts_set = set([r[0] for r in existing_rows])
+
+                # If using Postgres, bulk upsert using ON CONFLICT, otherwise fallback to inserts
+                dialect = session.bind.dialect.name.lower() if session.bind and session.bind.dialect else ""
+                if dialect == "postgresql":
+                    try:
+                        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+                        stmt = pg_insert(MarketData.__table__).values(rows)
+                        update_cols = {
+                            "open_price": stmt.excluded.open_price,
+                            "high_price": stmt.excluded.high_price,
+                            "low_price": stmt.excluded.low_price,
+                            "close_price": stmt.excluded.close_price,
+                            "volume": stmt.excluded.volume,
+                            "timeframe": stmt.excluded.timeframe,
+                        }
+                        stmt = stmt.on_conflict_do_update(
+                            index_elements=["symbol", "timeframe", "timestamp"],
+                            set_=update_cols,
+                        )
+                        session.execute(stmt)
+                        session.commit()
+                        new_records = len(rows)
+                    except Exception as ex:
+                        logger.warning(f"Postgres upsert failed, fallback to per-row inserts: {ex}")
+                        for r in rows:
+                            if r["timestamp"] in existing_ts_set:
+                                continue
+                            record = MarketData(**r)
+                            session.add(record)
+                            new_records += 1
+                        session.commit()
+                else:
+                    # Fallback for non-Postgres: insert only non-existing timestamps
+                    for r in rows:
+                        if r["timestamp"] in existing_ts_set:
+                            continue
+                        record = MarketData(**r)
+                        session.add(record)
+                        new_records += 1
+                    session.commit()
 
                 session.commit()
                 logger.info(f"Saved {new_records} new market data records for {symbol}")

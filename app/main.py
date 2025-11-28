@@ -125,6 +125,8 @@ class TradingBot:
         self.symbols = symbols
         self.interval = interval
         self.running = False
+        # Track last processed bar timestamp per symbol to avoid duplicate processing
+        self.last_processed_ts = {s: None for s in symbols}
 
         logger.info(f"Trading bot initialized for: {symbols}")
         logger.info(f"Timeframe: {interval}")
@@ -187,8 +189,22 @@ class TradingBot:
                 logger.info(f"Last market data for {symbol} {self.interval}: {last_ts}, fetching new candles...")
                 # TwelveData API does not support start_date, so fetch small batch and filter
                 df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=5)
-                if df is not None:
-                    df = df[df.index > last_ts]
+                if df is not None and len(df):
+                    # Normalize index timezone to naive UTC for comparison
+                    try:
+                        if getattr(df.index, "tz", None) is not None:
+                            df.index = df.index.tz_convert(None)
+                    except Exception:
+                        pass
+                    # Ensure last_ts is a pandas Timestamp
+                    try:
+                        import pandas as _pd
+
+                        last_ts_pd = _pd.to_datetime(last_ts)
+                    except Exception:
+                        last_ts_pd = last_ts
+
+                    df = df[df.index > last_ts_pd]
 
             if df is None or len(df) == 0:
                 logger.warning(f"No new data for {symbol}")
@@ -200,6 +216,22 @@ class TradingBot:
                 logger.debug(f"Saved {len(df)} new market data records for {symbol}")
             except Exception as e:
                 logger.warning(f"Failed to save market data for {symbol}: {e}")
+
+            # Avoid processing the same bar multiple times per minute by tracking last_processed_ts
+            try:
+                last_bar_ts = df.index[-1]
+                # Normalize tz for comparison
+                try:
+                    if getattr(last_bar_ts, "tz", None) is not None:
+                        last_bar_ts = last_bar_ts.tz_convert(None)
+                except Exception:
+                    pass
+                if self.last_processed_ts.get(symbol) == last_bar_ts:
+                    logger.info(f"Skipping analysis for {symbol}: already processed bar {last_bar_ts}")
+                    return True
+                self.last_processed_ts[symbol] = last_bar_ts
+            except Exception:
+                logger.debug("Could not determine last bar timestamp for dedupe check")
 
             # Run analysis
             analysis = self.signal_generator.analyze_symbol(df, symbol)
@@ -290,7 +322,32 @@ class TradingBot:
 
         async def task(sym):
             async with sem:
-                return sym, await self.analyze_and_notify(sym)
+                try:
+                    last_db_ts = self.database.get_last_market_data_timestamp(sym, self.interval)
+                except Exception:
+                    last_db_ts = None
+
+                prev_ts = self.last_processed_ts.get(sym)
+                # If there's no new bar since last processed, skip analysis
+                try:
+                    if last_db_ts is not None and prev_ts is not None and last_db_ts <= prev_ts:
+                        logger.debug(f"Skipping {sym} — no new bar since {prev_ts}")
+                        return sym, True
+                except Exception:
+                    # In case of comparison issues, fallback to running
+                    pass
+
+                ok = await self.analyze_and_notify(sym)
+
+                # Update last_processed_ts from DB after analysis
+                try:
+                    new_ts = self.database.get_last_market_data_timestamp(sym, self.interval)
+                    if new_ts is not None:
+                        self.last_processed_ts[sym] = new_ts
+                except Exception:
+                    pass
+
+                return sym, ok
 
         tasks = [asyncio.create_task(task(s)) for s in self.symbols]
         results = await asyncio.gather(*tasks)

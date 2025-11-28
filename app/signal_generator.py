@@ -52,6 +52,12 @@ class SignalGenerator:
         self.indicators = TechnicalIndicators()
         self.sentiment_analyzer = SentimentAnalyzer()
         self.risk_config = risk_config or RiskConfig()
+        # Feature toggles from env to stepwise enable checks for debugging
+        import os
+        self.check_rejection = os.getenv("NOVAX_CHECK_REJECTION", "1") in ("1", "true", "True")
+        self.check_bos = os.getenv("NOVAX_CHECK_BOS", "1") in ("1", "true", "True")
+        self.check_ssl = os.getenv("NOVAX_CHECK_SSL", "1") in ("1", "true", "True")
+        self.check_volume = os.getenv("NOVAX_CHECK_VOLUME", "1") in ("1", "true", "True")
 
     # ─────────────────────────── Core Analysis ─────────────────────────── #
 
@@ -149,22 +155,34 @@ class SignalGenerator:
                     if not pullback["valid"]:
                         signal_block = self._empty_signal_block("NO_EMA_PULLBACK_REJECTION")
                     else:
-                        # 4) BOS
-                        bos = self._detect_bos(df_local, trend_side, pullback)
-                        logger.info(f"BOS: {bos['valid']}")
+                        # 4) BOS (optional)
+                        if self.check_bos:
+                            bos = self._detect_bos(df_local, trend_side, pullback)
+                            logger.info(f"BOS: {bos['valid']}")
+                        else:
+                            bos = {"valid": True, "bos_level": None}
+                            logger.info("BOS disabled via NOVAX_CHECK_BOS")
 
                         if not bos["valid"]:
                             signal_block = self._empty_signal_block("NO_BOS_CONFIRMATION")
                         else:
-                            # 5) SSL flip
-                            ssl_flip = self._detect_ssl_flip(df_local, trend_side)
-                            logger.info(f"SSL flip: {ssl_flip['valid']}")
+                            # 5) SSL flip (optional)
+                            if self.check_ssl:
+                                ssl_flip = self._detect_ssl_flip(df_local, trend_side)
+                                logger.info(f"SSL flip: {ssl_flip['valid']}")
+                            else:
+                                ssl_flip = {"valid": True}
+                                logger.info("SSL flip disabled via NOVAX_CHECK_SSL")
 
                             if not ssl_flip["valid"]:
                                 signal_block = self._empty_signal_block("NO_SSL_FLIP")
                             else:
-                                # 6) Volume / POC
-                                volume_conf = self._volume_confluence(df_local, trend_side, atr, volume_profile_df)
+                                # 6) Volume / POC (optional)
+                                if self.check_volume:
+                                    volume_conf = self._volume_confluence(df_local, trend_side, atr, volume_profile_df)
+                                else:
+                                    volume_conf = {"valid": True, "poc": None, "pullback_vol": None, "breakout_vol": None}
+                                    logger.info("Volume confluence disabled via NOVAX_CHECK_VOLUME")
 
                                 if not volume_conf["valid"]:
                                     signal_block = self._empty_signal_block(
@@ -471,13 +489,17 @@ class SignalGenerator:
             logger.info("EMA pullback failed: price too far from EMA50")
             return {"valid": False, "rejection_idx": None}
 
-        # Only EMA50 proximity required for now; skip all other checks
-        # if trend == "LONG":
-        #     valid = True  # Temporarily skip rejection check for testing signal generation
-        #     logger.info(f"Bullish rejection check: {valid} (skipped for testing)")
-        # else:
-        #     valid = self._is_bearish_rejection(df)
-        #     logger.info(f"Bearish rejection check: {valid}")
+        # Re-enable rejection checks depending on environment toggle. This helps stepwise debugging.
+        if self.check_rejection:
+            if trend == "LONG":
+                valid = self._is_bullish_rejection(df)
+                logger.info(f"Bullish rejection check: {valid}")
+            else:
+                valid = self._is_bearish_rejection(df)
+                logger.info(f"Bearish rejection check: {valid}")
+        else:
+            valid = True
+            logger.info("Rejection check disabled via NOVAX_CHECK_REJECTION")
 
         return {
             "valid": True,
