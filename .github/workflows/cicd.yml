@@ -122,4 +122,4 @@ jobs:
           sudo docker compose down
           sudo docker compose pull
           sudo docker compose up -d
-          sudo docker compose logs -f --tail=50 novax-bot
+          sudo docker compose logs -f --tail=50 bot
