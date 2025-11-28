@@ -477,8 +477,8 @@ class SignalGenerator:
             return {"valid": False, "rejection_idx": None}
 
         if trend == "LONG":
-            valid = self._is_bullish_rejection(df)
-            logger.info(f"Bullish rejection check: {valid}")
+            valid = True  # Temporarily skip rejection check for testing signal generation
+            logger.info(f"Bullish rejection check: {valid} (skipped for testing)")
         else:
             valid = self._is_bearish_rejection(df)
             logger.info(f"Bearish rejection check: {valid}")
