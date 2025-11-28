@@ -32,7 +32,7 @@ class RiskConfig:
     atr_tp2_multiplier: float = 3.0      # چند برابر ATR برای TP2
     min_rr: float = 1.2                  # حداقل ریسک به ریوارد قابل قبول (relaxed for testing)
     min_bars: int = 80                   # حداقل کندل برای تحلیل
-    ema_pullback_atr_factor: float = 0.5 # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (relaxed)
+    ema_pullback_atr_factor: float = 1.1 # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (further relaxed for signal generation)
     liquidity_lookback: int = 50         # تعداد کندل برای تشخیص سویینگ نقدینگی (increased)
     bos_lookback: int = 10               # تعداد کندل قبل از rejection برای BOS
     ssl_period: int = 10                 # پریود SSL
