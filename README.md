@@ -62,6 +62,30 @@ A sophisticated algorithmic trading bot built with Python, featuring advanced te
    docker-compose logs -f novax-bot
    ```
 
+## 🔄 CI/CD Pipeline
+
+The project includes a comprehensive GitHub Actions CI/CD pipeline for automated testing, building, and deployment.
+
+### Features
+- **Automated Testing**: Linting, formatting, and unit tests on every push/PR
+- **Docker Build**: Automated container image building and registry push
+- **Production Deployment**: Automatic deployment to Hetzner server on main branch updates
+- **Code Quality**: Black formatting, Flake8 linting, and test coverage reporting
+
+### Setup
+1. Configure GitHub Secrets (see `docs/CICD_SETUP.md`)
+2. Push to main branch to trigger full pipeline
+3. Monitor deployments through GitHub Actions and Telegram notifications
+
+### Local Development Commands
+```bash
+make install    # Install dependencies
+make lint       # Run linting
+make format     # Format code
+make test       # Run tests
+make build      # Build Docker image
+```
+
 ## ⚙️ Configuration
 
 ### Environment Variables

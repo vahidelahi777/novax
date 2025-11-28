@@ -157,12 +157,14 @@ class SignalGenerator:
                     else:
                         # 4) BOS
                         bos = self._detect_bos(df_local, trend_side, pullback)
+                        logger.info(f"BOS: {bos['valid']}")
 
                         if not bos["valid"]:
                             signal_block = self._empty_signal_block("NO_BOS_CONFIRMATION")
                         else:
                             # 5) SSL flip
                             ssl_flip = self._detect_ssl_flip(df_local, trend_side)
+                            logger.info(f"SSL flip: {ssl_flip['valid']}")
 
                             if not ssl_flip["valid"]:
                                 signal_block = self._empty_signal_block("NO_SSL_FLIP")
