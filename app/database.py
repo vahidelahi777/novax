@@ -406,6 +406,25 @@ class DatabaseManager:
             logger.error(f"Failed to get market data for ML: {e}")
             return pd.DataFrame()
 
+    def get_last_n_market_data(self, symbol: str, timeframe: str, n: int = 10) -> pd.DataFrame:
+        """Return last n market_data rows for a given symbol+timeframe ordered by timestamp descending.
+
+        Returns a pandas DataFrame (may be empty).
+        """
+        try:
+            with self.get_session() as session:
+                query = (
+                    session.query(MarketData)
+                    .filter(MarketData.symbol == symbol, MarketData.timeframe == timeframe)
+                    .order_by(MarketData.timestamp.desc())
+                    .limit(int(n))
+                )
+                df = pd.read_sql(query.statement, session.bind)
+                return df
+        except Exception as e:
+            logger.error(f"Failed to fetch last {n} market data for {symbol}: {e}")
+            return pd.DataFrame()
+
     def get_performance_metrics(self, start_date: date = None, end_date: date = None) -> Dict[str, Any]:
         """Get trading performance metrics"""
         try:
