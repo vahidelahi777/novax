@@ -12,7 +12,7 @@ class TestSignalGenerator:
     @pytest.fixture
     def sample_df(self):
         """Create sample DataFrame for testing"""
-        dates = pd.date_range('2023-01-01', periods=100, freq='5min')
+        dates = pd.date_range("2023-01-01", periods=100, freq="5min")
         np.random.seed(42)
 
         # Generate realistic price data
@@ -28,17 +28,13 @@ class TestSignalGenerator:
             volume = np.random.randint(100000, 1000000)
             prices.append([open_price, high, low, close, volume])
 
-        df = pd.DataFrame(prices, columns=['open', 'high', 'low', 'close', 'volume'], index=dates)
+        df = pd.DataFrame(prices, columns=["open", "high", "low", "close", "volume"], index=dates)
         return df
 
     @pytest.fixture
     def signal_generator(self):
         """Create SignalGenerator instance with test config"""
-        config = RiskConfig(
-            min_rr=1.2,
-            ema_pullback_atr_factor=1.1,
-            liquidity_lookback=50
-        )
+        config = RiskConfig(min_rr=1.2, ema_pullback_atr_factor=1.1, liquidity_lookback=50)
         return SignalGenerator(config)
 
     def test_initialization(self, signal_generator):
@@ -49,44 +45,48 @@ class TestSignalGenerator:
     def test_trend_analysis_long(self, signal_generator, sample_df):
         """Test trend analysis for long trend"""
         # Mock EMA calculation
-        with patch.object(signal_generator.indicators, 'calculate_ema') as mock_ema:
+        with patch.object(signal_generator.indicators, "calculate_ema") as mock_ema:
             mock_ema.return_value = pd.Series([4184.0] * len(sample_df), index=sample_df.index)
 
             trend = signal_generator._trend_bias(sample_df)
-            assert trend in ['LONG', 'SHORT', 'SIDEWAYS']
+            assert trend in ["LONG", "SHORT", "SIDEWAYS"]
 
     def test_liquidity_sweep_detection(self, signal_generator, sample_df):
         """Test liquidity sweep detection"""
         result = signal_generator._detect_liquidity_swings(sample_df)
 
         assert isinstance(result, dict)
-        assert 'sweep' in result
-        assert 'level' in result
-        assert 'index' in result
-        assert 'type' in result
+        assert "sweep" in result
+        assert "level" in result
+        assert "index" in result
+        assert "type" in result
 
-    @patch('app.signal_generator.logger')
+    @patch("app.signal_generator.logger")
     def test_analyze_method(self, mock_logger, signal_generator, sample_df):
         """Test the main analyze method"""
         # Mock all dependencies
-        with patch.object(signal_generator, '_trend_bias', return_value='LONG'), \
-             patch.object(signal_generator, '_detect_liquidity_swings', return_value={
-                 'sweep': True, 'level': 4180.0, 'index': sample_df.index[-10], 'type': 'bullish'
-             }), \
-             patch.object(signal_generator, '_check_ema_pullback', return_value={
-                 'valid': True, 'rejection_idx': sample_df.index[-1]
-             }), \
-             patch.object(signal_generator, '_detect_bos', return_value=True), \
-             patch.object(signal_generator, '_detect_ssl_flip', return_value=True), \
-             patch.object(signal_generator.indicators, 'calculate_ema'), \
-             patch.object(signal_generator.indicators, 'calculate_atr'):
+        with (
+            patch.object(signal_generator, "_trend_bias", return_value="LONG"),
+            patch.object(
+                signal_generator,
+                "_detect_liquidity_swings",
+                return_value={"sweep": True, "level": 4180.0, "index": sample_df.index[-10], "type": "bullish"},
+            ),
+            patch.object(
+                signal_generator, "_check_ema_pullback", return_value={"valid": True, "rejection_idx": sample_df.index[-1]}
+            ),
+            patch.object(signal_generator, "_detect_bos", return_value=True),
+            patch.object(signal_generator, "_detect_ssl_flip", return_value=True),
+            patch.object(signal_generator.indicators, "calculate_ema"),
+            patch.object(signal_generator.indicators, "calculate_atr"),
+        ):
 
-            result = signal_generator.analyze(sample_df, 'XAU/USD')
+            result = signal_generator.analyze(sample_df, "XAU/USD")
 
             assert isinstance(result, dict)
-            assert 'signal' in result
-            assert 'confidence' in result
-            assert 'symbol' in result
+            assert "signal" in result
+            assert "confidence" in result
+            assert "symbol" in result
 
     def test_risk_config_validation(self):
         """Test RiskConfig parameter validation"""

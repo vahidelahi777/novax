@@ -2,6 +2,7 @@
 Provides a thin wrapper with the API required by `app.main` and `MarketDataFetcher`.
 This is minimal and safe: if Redis isn't available it will gracefully disable caching.
 """
+
 import logging
 from typing import Optional
 
@@ -9,7 +10,9 @@ logger = logging.getLogger(__name__)
 
 
 class MarketDataCache:
-    def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0, password: Optional[str] = None, enabled: bool = True):
+    def __init__(
+        self, host: str = "localhost", port: int = 6379, db: int = 0, password: Optional[str] = None, enabled: bool = True
+    ):
         self.host = host
         self.port = int(port)
         self.db = int(db)
@@ -23,7 +26,10 @@ class MarketDataCache:
 
         try:
             import redis
-            self._client = redis.Redis(host=self.host, port=self.port, db=self.db, password=self.password, decode_responses=True)
+
+            self._client = redis.Redis(
+                host=self.host, port=self.port, db=self.db, password=self.password, decode_responses=True
+            )
             # Test connection
             self._client.ping()
             logger.info(f"Connected to Redis at {self.host}:{self.port}/{self.db}")

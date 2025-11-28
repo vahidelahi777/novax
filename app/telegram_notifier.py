@@ -15,11 +15,11 @@ logger = logging.getLogger(__name__)
 
 class TelegramNotifier:
     """Handles sending notifications to Telegram"""
-    
+
     def __init__(self, bot_token: str, chat_id: str, startup_chat_id: Optional[str] = None):
         """
         Initialize Telegram bot
-        
+
         Args:
             bot_token: Telegram bot token
             chat_id: Chat ID or channel username (with @) for signals
@@ -28,11 +28,8 @@ class TelegramNotifier:
         self.bot = Bot(token=bot_token)
         self.chat_id = chat_id
         self.startup_chat_id = startup_chat_id
-        logger.info(
-            f"Telegram notifier initialized for chat: {chat_id} "
-            f"(startup_chat_id={startup_chat_id})"
-        )
-    
+        logger.info(f"Telegram notifier initialized for chat: {chat_id} " f"(startup_chat_id={startup_chat_id})")
+
     async def send_message(
         self,
         message: str,
@@ -41,26 +38,22 @@ class TelegramNotifier:
     ) -> bool:
         """
         Send message to Telegram
-        
+
         Args:
             message: Message text to send
             parse_mode: Parse mode (Markdown, HTML, or None)
             chat_id: Optional override target chat (otherwise uses self.chat_id)
-            
+
         Returns:
             True if sent successfully, False otherwise
         """
         target_chat = chat_id or self.chat_id
 
         try:
-            msg = await self.bot.send_message(
-                chat_id=target_chat,
-                text=message,
-                parse_mode=parse_mode
-            )
+            msg = await self.bot.send_message(chat_id=target_chat, text=message, parse_mode=parse_mode)
             logger.info(f"Message sent to Telegram chat: {target_chat} (message_id={getattr(msg, 'message_id', None)})")
             # return the message object id for persistence
-            return getattr(msg, 'message_id', None)
+            return getattr(msg, "message_id", None)
 
         except TelegramError as e:
             logger.error(f"Telegram error: {e}")
@@ -68,20 +61,20 @@ class TelegramNotifier:
         except Exception as e:
             logger.error(f"Error sending message: {e}", exc_info=True)
             return None
-    
+
     async def send_signal(self, signal_message: str) -> bool:
         """
         Send trading signal to Telegram (main signals channel)
         """
         return await self.send_message(signal_message)
-    
+
     async def send_alert(self, alert_message: str) -> bool:
         """
         Send alert message to Telegram (signals channel)
         """
         formatted_message = f"⚠️ **ALERT** ⚠️\n\n{alert_message}"
         return await self.send_message(formatted_message)
-    
+
     async def send_error(self, error_message: str) -> bool:
         """
         Send error notification to Telegram (signals channel)
@@ -96,11 +89,11 @@ class TelegramNotifier:
         """
         target = self.startup_chat_id or self.chat_id
         return await self.send_message(startup_message, chat_id=target)
-    
+
     async def test_connection(self) -> bool:
         """
         Test Telegram bot connection
-        
+
         Returns:
             True if connection is working
         """
@@ -111,14 +104,14 @@ class TelegramNotifier:
         except Exception as e:
             logger.error(f"Failed to connect to Telegram: {e}")
             return False
-    
+
     def send_message_sync(self, message: str) -> bool:
         """
         Synchronous wrapper for send_message
-        
+
         Args:
             message: Message to send
-            
+
         Returns:
             True if sent successfully
         """

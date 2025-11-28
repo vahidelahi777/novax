@@ -2,6 +2,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime, date
 from app.signal_logger import SignalLogger
 
+
 class WinRateCalculator:
     def __init__(self, signal_logger: SignalLogger):
         self.signal_logger = signal_logger
@@ -13,7 +14,7 @@ class WinRateCalculator:
             filtered = []
             for s in signals:
                 try:
-                    d = datetime.fromisoformat(s['entry_time']).date()
+                    d = datetime.fromisoformat(s["entry_time"]).date()
                 except Exception:
                     continue
                 if d == for_date:
@@ -25,10 +26,10 @@ class WinRateCalculator:
         losses = 0
 
         for s in signals:
-            if s.get('outcome') == 'win':
+            if s.get("outcome") == "win":
                 wins += 1
                 total += 1
-            elif s.get('outcome') == 'loss':
+            elif s.get("outcome") == "loss":
                 losses += 1
                 total += 1
 

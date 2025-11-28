@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 
+
 class AsyncDailyScheduler:
     def __init__(self, job_coro, hour=23, minute=0):
         self.job_coro = job_coro

@@ -25,7 +25,7 @@ class TechnicalIndicators:
         if length is None and period is not None:
             length = period
 
-        if length is None or length <= 0 or series is None or getattr(series, 'empty', True):
+        if length is None or length <= 0 or series is None or getattr(series, "empty", True):
             return pd.Series(dtype=float)
 
         try:
@@ -35,7 +35,9 @@ class TechnicalIndicators:
             return pd.Series(dtype=float)
 
     @staticmethod
-    def calculate_atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14, period: Optional[int] = None) -> pd.Series:
+    def calculate_atr(
+        high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14, period: Optional[int] = None
+    ) -> pd.Series:
         """Calculate Average True Range with vectorized operations.
 
         Accepts either `length` or `period` for compatibility.
@@ -44,7 +46,7 @@ class TechnicalIndicators:
         if length is None and period is not None:
             length = period
 
-        if any(getattr(s, 'empty', True) for s in [high, low, close]):
+        if any(getattr(s, "empty", True) for s in [high, low, close]):
             return pd.Series(dtype=float)
 
         try:
@@ -77,7 +79,7 @@ class TechnicalIndicators:
         min_touches: int = 2,
         max_zones: int = 12,
         volume_confirm: bool = True,
-        time_decay: bool = True
+        time_decay: bool = True,
     ) -> Tuple[List[float], List[float]]:
         """
         Optimized S/R detection matching Pine Script logic exactly:
@@ -98,7 +100,7 @@ class TechnicalIndicators:
                 # Volume confirmation (additional feature)
                 vol_confirm = True
                 if volume_confirm and not volume.empty:
-                    window_vol = volume.iloc[i-left:i+right+1]
+                    window_vol = volume.iloc[i - left : i + right + 1]
                     if not window_vol.empty:
                         avg_vol = window_vol.mean()
                         current_vol = volume.iloc[i]
@@ -106,14 +108,16 @@ class TechnicalIndicators:
 
                 if vol_confirm:
                     # Pivot High: higher than left and right bars
-                    is_ph = all(high.iloc[i] > high.iloc[i-j] for j in range(1, left+1)) and \
-                           all(high.iloc[i] > high.iloc[i+j] for j in range(1, right+1))
+                    is_ph = all(high.iloc[i] > high.iloc[i - j] for j in range(1, left + 1)) and all(
+                        high.iloc[i] > high.iloc[i + j] for j in range(1, right + 1)
+                    )
                     if is_ph:
                         ph.iloc[i] = high.iloc[i]
 
                     # Pivot Low: lower than left and right bars
-                    is_pl = all(low.iloc[i] < low.iloc[i-j] for j in range(1, left+1)) and \
-                           all(low.iloc[i] < low.iloc[i+j] for j in range(1, right+1))
+                    is_pl = all(low.iloc[i] < low.iloc[i - j] for j in range(1, left + 1)) and all(
+                        low.iloc[i] < low.iloc[i + j] for j in range(1, right + 1)
+                    )
                     if is_pl:
                         pl.iloc[i] = low.iloc[i]
 
@@ -154,10 +158,7 @@ class TechnicalIndicators:
                     sup_touches.append(1)
 
             # Filter support zones by minimum touches and sort
-            confirmed_sup = [
-                level for level, touches in zip(sup_levels, sup_touches)
-                if touches >= min_touches
-            ]
+            confirmed_sup = [level for level, touches in zip(sup_levels, sup_touches) if touches >= min_touches]
             confirmed_sup = sorted(confirmed_sup)[:max_zones]
 
             # Process resistance levels (same logic)
@@ -190,10 +191,7 @@ class TechnicalIndicators:
                     res_touches.append(1)
 
             # Filter resistance zones by minimum touches and sort descending
-            confirmed_res = [
-                level for level, touches in zip(res_levels, res_touches)
-                if touches >= min_touches
-            ]
+            confirmed_res = [level for level, touches in zip(res_levels, res_touches) if touches >= min_touches]
             confirmed_res = sorted(confirmed_res, reverse=True)[:max_zones]
 
             return confirmed_sup, confirmed_res
@@ -226,10 +224,20 @@ class TechnicalIndicators:
             vol = volume if volume is not None else pd.Series(dtype=float)
             atr = TechnicalIndicators.calculate_atr(high, low, close)
             return TechnicalIndicators.find_support_resistance_pine_style(
-                high, low, close, vol, atr,
-                left=left, right=right, tol_mul=tol_mul, zone_mul=zone_mul,
-                shrink=shrink, min_touches=min_touches, max_zones=max_zones,
-                volume_confirm=volume_confirm, time_decay=time_decay
+                high,
+                low,
+                close,
+                vol,
+                atr,
+                left=left,
+                right=right,
+                tol_mul=tol_mul,
+                zone_mul=zone_mul,
+                shrink=shrink,
+                min_touches=min_touches,
+                max_zones=max_zones,
+                volume_confirm=volume_confirm,
+                time_decay=time_decay,
             )
         except Exception as e:
             logger.warning(f"Error in SR wrapper: {e}")
@@ -267,7 +275,7 @@ class TechnicalIndicators:
         volume: pd.Series,
         lookback: int = 300,
         bins: int = 24,
-        use_range_fallback: bool = True
+        use_range_fallback: bool = True,
     ) -> Dict:
         """
         Calculate Volume Profile exactly like Pine Script:
@@ -278,7 +286,7 @@ class TechnicalIndicators:
         """
         try:
             if len(close) < lookback:
-                return {'poc': 0.0, 'value_area': (0.0, 0.0), 'profile': []}
+                return {"poc": 0.0, "value_area": (0.0, 0.0), "profile": []}
 
             # Price range (Pine Script style)
             lo_win = low.tail(lookback).min()
@@ -286,7 +294,7 @@ class TechnicalIndicators:
             price_range = hi_win - lo_win
 
             if price_range <= 0:
-                return {'poc': close.iloc[-1], 'value_area': (close.iloc[-1], close.iloc[-1]), 'profile': []}
+                return {"poc": close.iloc[-1], "value_area": (close.iloc[-1], close.iloc[-1]), "profile": []}
 
             # Initialize volume bins
             vol_bins = [0.0] * bins
@@ -318,11 +326,7 @@ class TechnicalIndicators:
             profile = []
             for b in range(bins):
                 bin_center = lo_win + (b + 0.5) * bin_height
-                profile.append({
-                    'price_level': bin_center,
-                    'volume': vol_bins[b],
-                    'is_poc': b == poc_idx
-                })
+                profile.append({"price_level": bin_center, "volume": vol_bins[b], "is_poc": b == poc_idx})
 
             # Value Area (70% of total volume around POC - simplified)
             total_vol = sum(vol_bins)
@@ -346,16 +350,16 @@ class TechnicalIndicators:
                 value_area = (poc_price, poc_price)
 
             return {
-                'poc': poc_price,
-                'value_area': value_area,
-                'profile': profile,
-                'total_volume': total_vol,
-                'price_range': (lo_win, hi_win)
+                "poc": poc_price,
+                "value_area": value_area,
+                "profile": profile,
+                "total_volume": total_vol,
+                "price_range": (lo_win, hi_win),
             }
 
         except Exception as e:
             logger.warning(f"Error calculating volume profile: {e}")
-            return {'poc': 0.0, 'value_area': (0.0, 0.0), 'profile': []}
+            return {"poc": 0.0, "value_area": (0.0, 0.0), "profile": []}
 
     @staticmethod
     def calculate_volume_profile(
@@ -382,23 +386,23 @@ class TechnicalIndicators:
                 use_range_fallback=use_range_fallback,
             )
 
-            profile = result.get('profile', [])
+            profile = result.get("profile", [])
             if not profile:
                 # Return an empty DataFrame compatible with _summarize_volume_profile
-                return pd.DataFrame(columns=['volume'])
+                return pd.DataFrame(columns=["volume"])
 
             df = pd.DataFrame(profile)
             # Ensure expected columns exist
-            if 'price_level' in df.columns:
-                df = df.set_index('price_level')
+            if "price_level" in df.columns:
+                df = df.set_index("price_level")
             # Keep only the volume column (and any extras)
-            if 'volume' not in df.columns:
-                df['volume'] = 0.0
+            if "volume" not in df.columns:
+                df["volume"] = 0.0
 
             return df
         except Exception as e:
             logger.warning(f"Error in volume profile wrapper: {e}")
-            return pd.DataFrame(columns=['volume'])
+            return pd.DataFrame(columns=["volume"])
 
 
 class SentimentAnalyzer:
@@ -436,7 +440,9 @@ class SentimentAnalyzer:
             logger.warning(f"Error calculating thrust: {e}")
             return pd.Series(dtype=float)
 
-    def overall_sentiment(self, close: pd.Series, ema: pd.Series, volume: pd.Series, high: pd.Series = None, low: pd.Series = None) -> Dict:
+    def overall_sentiment(
+        self, close: pd.Series, ema: pd.Series, volume: pd.Series, high: pd.Series = None, low: pd.Series = None
+    ) -> Dict:
         """
         Optimized sentiment analysis matching Pine Script logic with enhancements:
         - Exact Pine Script weights and scoring
@@ -458,10 +464,10 @@ class SentimentAnalyzer:
             thrust = self.calculate_thrust(close, close.shift(1), atr)
 
             # Exact Pine Script weights
-            w1 = 40.0   # Price vs EMA
-            w2 = 30.0   # EMA ROC (slope)
-            w3 = 20.0   # RSI zone
-            w4 = 10.0   # Thrust (impulse relative to ATR)
+            w1 = 40.0  # Price vs EMA
+            w2 = 30.0  # EMA ROC (slope)
+            w3 = 20.0  # RSI zone
+            w4 = 10.0  # Thrust (impulse relative to ATR)
 
             # Exact Pine Script scoring logic
             # Build series-based signals so downstream .empty/.iloc work reliably
@@ -531,7 +537,7 @@ class SentimentAnalyzer:
                 "volume_trend": volume_trend,
                 "market_regime": regime,
                 "volatility_ratio": volatility_ratio,
-                "pine_script_compatible": True  # Flag for Pine Script compatibility
+                "pine_script_compatible": True,  # Flag for Pine Script compatibility
             }
 
         except Exception as e:
@@ -543,7 +549,7 @@ class SentimentAnalyzer:
                 "volume_trend": "UNKNOWN",
                 "market_regime": "UNKNOWN",
                 "volatility_ratio": 0.0,
-                "pine_script_compatible": False
+                "pine_script_compatible": False,
             }
 
     def analyze_trend(self, close: pd.Series, ema20: pd.Series, ema50: pd.Series) -> str:
@@ -574,11 +580,7 @@ class SentimentAnalyzer:
             return "متعادل"
 
     def detect_pine_style_entries(
-        self,
-        df: pd.DataFrame,
-        support_levels: List[float],
-        resistance_levels: List[float],
-        ema50: pd.Series
+        self, df: pd.DataFrame, support_levels: List[float], resistance_levels: List[float], ema50: pd.Series
     ) -> Dict[str, bool]:
         """
         Detect entry signals exactly like Pine Script logic:
@@ -590,9 +592,9 @@ class SentimentAnalyzer:
                 return {"long_entry": False, "short_entry": False}
 
             # Get current OHLC
-            current_close = df['close'].iloc[-1]
-            current_high = df['high'].iloc[-1]
-            current_low = df['low'].iloc[-1]
+            current_close = df["close"].iloc[-1]
+            current_high = df["high"].iloc[-1]
+            current_low = df["low"].iloc[-1]
 
             # Trend detection (Pine Script style)
             trend_up = current_close > ema50.iloc[-1]
@@ -605,14 +607,16 @@ class SentimentAnalyzer:
             left, right = 5, 5  # Default pivot parameters
             for i in range(left, len(df) - right):
                 # Pivot High
-                if all(df['high'].iloc[i] > df['high'].iloc[i-j] for j in range(1, left+1)) and \
-                   all(df['high'].iloc[i] > df['high'].iloc[i+j] for j in range(1, right+1)):
-                    ph.iloc[i] = df['high'].iloc[i]
+                if all(df["high"].iloc[i] > df["high"].iloc[i - j] for j in range(1, left + 1)) and all(
+                    df["high"].iloc[i] > df["high"].iloc[i + j] for j in range(1, right + 1)
+                ):
+                    ph.iloc[i] = df["high"].iloc[i]
 
                 # Pivot Low
-                if all(df['low'].iloc[i] < df['low'].iloc[i-j] for j in range(1, left+1)) and \
-                   all(df['low'].iloc[i] < df['low'].iloc[i+j] for j in range(1, right+1)):
-                    pl.iloc[i] = df['low'].iloc[i]
+                if all(df["low"].iloc[i] < df["low"].iloc[i - j] for j in range(1, left + 1)) and all(
+                    df["low"].iloc[i] < df["low"].iloc[i + j] for j in range(1, right + 1)
+                ):
+                    pl.iloc[i] = df["low"].iloc[i]
 
             # Check if latest pivot is in zone (Pine Script logic)
             u_in_sup = False
@@ -651,7 +655,7 @@ class SentimentAnalyzer:
                 "trend_up": trend_up,
                 "trend_down": trend_down,
                 "u_in_support": u_in_sup,
-                "u_inv_in_resistance": inv_u_in_res
+                "u_inv_in_resistance": inv_u_in_res,
             }
 
         except Exception as e:
@@ -662,5 +666,5 @@ class SentimentAnalyzer:
                 "trend_up": False,
                 "trend_down": False,
                 "u_in_support": False,
-                "u_inv_in_resistance": False
+                "u_inv_in_resistance": False,
             }

@@ -1,4 +1,3 @@
-
 import sqlite3
 import redis
 import json
@@ -28,7 +27,14 @@ class SignalLogger:
       - 'record': always record events but don't override outcome automatically
     """
 
-    def __init__(self, db_path: str = DB_PATH, redis_host: str = 'localhost', redis_port: int = 6379, redis_db: int = 0, outcome_policy: str = 'first'):
+    def __init__(
+        self,
+        db_path: str = DB_PATH,
+        redis_host: str = "localhost",
+        redis_port: int = 6379,
+        redis_db: int = 0,
+        outcome_policy: str = "first",
+    ):
         self.db_path = db_path
         self.redis = redis.Redis(host=redis_host, port=redis_port, db=redis_db, decode_responses=True)
         self.outcome_policy = outcome_policy
@@ -37,7 +43,8 @@ class SignalLogger:
     def _init_db(self):
         with sqlite3.connect(self.db_path) as conn:
             c = conn.cursor()
-            c.execute('''
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS signals (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     symbol TEXT NOT NULL,
@@ -56,9 +63,11 @@ class SignalLogger:
                     reason TEXT,
                     signal_id TEXT
                 )
-            ''')
+            """
+            )
             # Events table to keep full event history per signal
-            c.execute('''
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS signal_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     signal_id TEXT NOT NULL,
@@ -71,7 +80,8 @@ class SignalLogger:
                     hit_target TEXT,
                     max_reached_pct REAL
                 )
-            ''')
+            """
+            )
             conn.commit()
 
     def log_signal(self, signal: Dict[str, Any], message_id: Optional[str] = None) -> Optional[str]:
@@ -81,10 +91,10 @@ class SignalLogger:
         try:
             sid = uuid.uuid4().hex
             signal_data = signal.copy()
-            signal_data['message_id'] = message_id
-            signal_data['outcome'] = None
-            signal_data['events'] = []  # history of events (SL/TP hits)
-            signal_data['signal_id'] = sid
+            signal_data["message_id"] = message_id
+            signal_data["outcome"] = None
+            signal_data["events"] = []  # history of events (SL/TP hits)
+            signal_data["signal_id"] = sid
 
             key = f"signal:{sid}"
             events_key = f"signal:events:{sid}"
@@ -140,7 +150,18 @@ class SignalLogger:
             logger.exception("Error fetching events list for %s", signal_id)
             return []
 
-    def update_outcome(self, signal_id: str, outcome: str, close_time: str, close_price: float, duration: int, reason: str, force: bool = False, hit_target: Optional[str] = None, max_reached_pct: Optional[float] = None):
+    def update_outcome(
+        self,
+        signal_id: str,
+        outcome: str,
+        close_time: str,
+        close_price: float,
+        duration: int,
+        reason: str,
+        force: bool = False,
+        hit_target: Optional[str] = None,
+        max_reached_pct: Optional[float] = None,
+    ):
         """
         Append an event to the signal's event history and set/override the outcome based on policy.
 
@@ -153,14 +174,14 @@ class SignalLogger:
                 return False
 
             event = {
-                'ts': datetime.utcnow().isoformat(),
-                'outcome': outcome,
-                'close_time': close_time,
-                'close_price': close_price,
-                'duration': duration,
-                'reason': reason,
-                'hit_target': hit_target,
-                'max_reached_pct': max_reached_pct,
+                "ts": datetime.utcnow().isoformat(),
+                "outcome": outcome,
+                "close_time": close_time,
+                "close_price": close_price,
+                "duration": duration,
+                "reason": reason,
+                "hit_target": hit_target,
+                "max_reached_pct": max_reached_pct,
             }
 
             events_key = f"signal:events:{signal_id}"
@@ -176,27 +197,27 @@ class SignalLogger:
 
             # Update in-memory summary object for compatibility (keep small duplication)
             # Determine whether to set/override the top-level outcome
-            current_outcome = sig.get('outcome')
+            current_outcome = sig.get("outcome")
             if force:
-                sig['outcome'] = outcome
+                sig["outcome"] = outcome
             else:
-                if self.outcome_policy == 'first':
+                if self.outcome_policy == "first":
                     if current_outcome is None:
-                        sig['outcome'] = outcome
-                elif self.outcome_policy == 'last':
-                    sig['outcome'] = outcome
-                elif self.outcome_policy == 'record':
+                        sig["outcome"] = outcome
+                elif self.outcome_policy == "last":
+                    sig["outcome"] = outcome
+                elif self.outcome_policy == "record":
                     pass
 
             # For backward compatibility keep latest events snapshot on the summary
             try:
                 # fetch current events list tail to attach as last_event snapshot
                 # but avoid fetching entire list; we'll append the new event to summary
-                prev_events = sig.get('events', [])
+                prev_events = sig.get("events", [])
                 prev_events.append(event)
-                sig['events'] = prev_events
+                sig["events"] = prev_events
             except Exception:
-                sig['events'] = [event]
+                sig["events"] = [event]
 
             try:
                 summary_payload = json.dumps(sig, default=json_safe)
@@ -233,7 +254,7 @@ class SignalLogger:
                     try:
                         evs = self._get_events_list(sid)
                         if evs:
-                            s['events'] = evs
+                            s["events"] = evs
                     except Exception:
                         logger.exception("Failed to attach events for signal %s", sid)
                     results.append(s)
@@ -252,52 +273,58 @@ class SignalLogger:
                 # If events are stored as Redis list, prefer them; otherwise use embedded events
                 events = []
                 try:
-                    events = self._get_events_list(s.get('signal_id'))
+                    events = self._get_events_list(s.get("signal_id"))
                 except Exception:
-                    events = s.get('events') or []
-                last_event = events[-1] if events else (s.get('events') or [])[-1] if s.get('events') else None
-                c.execute('''
+                    events = s.get("events") or []
+                last_event = events[-1] if events else (s.get("events") or [])[-1] if s.get("events") else None
+                c.execute(
+                    """
                     INSERT INTO signals (
                         symbol, entry_time, entry_price, stop_loss, target1, target2, signal_type, confidence, message_id, outcome, close_time, close_price, duration, reason, signal_id
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ''', (
-                    s.get('symbol'),
-                    s.get('entry_time'),
-                    s.get('entry_price'),
-                    s.get('stop_loss'),
-                    s.get('target1'),
-                    s.get('target2'),
-                    s.get('signal_type'),
-                    s.get('confidence'),
-                    s.get('message_id'),
-                    s.get('outcome'),
-                    last_event.get('close_time') if last_event else None,
-                    last_event.get('close_price') if last_event else None,
-                    last_event.get('duration') if last_event else None,
-                    last_event.get('reason') if last_event else None,
-                    s.get('signal_id')
-                ))
+                """,
+                    (
+                        s.get("symbol"),
+                        s.get("entry_time"),
+                        s.get("entry_price"),
+                        s.get("stop_loss"),
+                        s.get("target1"),
+                        s.get("target2"),
+                        s.get("signal_type"),
+                        s.get("confidence"),
+                        s.get("message_id"),
+                        s.get("outcome"),
+                        last_event.get("close_time") if last_event else None,
+                        last_event.get("close_price") if last_event else None,
+                        last_event.get("duration") if last_event else None,
+                        last_event.get("reason") if last_event else None,
+                        s.get("signal_id"),
+                    ),
+                )
                 # insert events history
-                events = events or s.get('events') or []
+                events = events or s.get("events") or []
                 for ev in events:
                     try:
-                        c.execute('''
+                        c.execute(
+                            """
                             INSERT INTO signal_events (
                                 signal_id, event_ts, outcome, close_time, close_price, duration, reason, hit_target, max_reached_pct
                             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ''', (
-                            s.get('signal_id'),
-                            ev.get('ts'),
-                            ev.get('outcome'),
-                            ev.get('close_time'),
-                            ev.get('close_price'),
-                            ev.get('duration'),
-                            ev.get('reason'),
-                            ev.get('hit_target'),
-                            ev.get('max_reached_pct'),
-                        ))
+                        """,
+                            (
+                                s.get("signal_id"),
+                                ev.get("ts"),
+                                ev.get("outcome"),
+                                ev.get("close_time"),
+                                ev.get("close_price"),
+                                ev.get("duration"),
+                                ev.get("reason"),
+                                ev.get("hit_target"),
+                                ev.get("max_reached_pct"),
+                            ),
+                        )
                     except Exception:
-                        logger.exception("Failed to insert event for signal %s into SQLite", s.get('signal_id'))
+                        logger.exception("Failed to insert event for signal %s into SQLite", s.get("signal_id"))
             conn.commit()
         # remove keys
         try:

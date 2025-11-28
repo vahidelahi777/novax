@@ -3,6 +3,7 @@ Provides MarketDataFetcher.get_time_series which returns a pandas DataFrame with
 columns: open, high, low, close, volume. This implementation returns deterministic
 synthetic data when external API is not configured, enabling local tests and CI.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -30,25 +31,26 @@ class MarketDataFetcher:
         # Import requests lazily so local tests without the package can still run
         try:
             import requests  # noqa: F401
+
             self._requests_available = True
         except Exception:
             self._requests_available = False
 
     def _interval_to_pandas(self, interval: str) -> str:
         mapping = {
-            '1min': 'T',
-            '5min': '5T',
-            '15min': '15T',
-            '30min': '30T',
-            '1h': 'H',
-            '4h': '4H',
-            '1day': 'D',
-            '1d': 'D',
-            'D': 'D'
+            "1min": "T",
+            "5min": "5T",
+            "15min": "15T",
+            "30min": "30T",
+            "1h": "H",
+            "4h": "4H",
+            "1day": "D",
+            "1d": "D",
+            "D": "D",
         }
-        return mapping.get(interval, '5T')
+        return mapping.get(interval, "5T")
 
-    def get_time_series(self, symbol: str, interval: str = '5min', outputsize: int = 150) -> Optional[pd.DataFrame]:
+    def get_time_series(self, symbol: str, interval: str = "5min", outputsize: int = 150) -> Optional[pd.DataFrame]:
         """Return synthetic OHLCV DataFrame for the given symbol.
 
         The function produces deterministic random-walk data seeded by the symbol
@@ -56,7 +58,7 @@ class MarketDataFetcher:
         """
         try:
             # Check cache
-            if self.cache is not None and getattr(self.cache, 'enabled', False):
+            if self.cache is not None and getattr(self.cache, "enabled", False):
                 try:
                     key = f"md:{symbol}:{interval}:{outputsize}"
                     raw = self.cache.get(key)
@@ -77,10 +79,10 @@ class MarketDataFetcher:
             live_df = self._fetch_live(symbol, interval, outputsize)
             if live_df is not None and not live_df.empty:
                 # Cache live data for reuse
-                if self.cache is not None and getattr(self.cache, 'enabled', False):
+                if self.cache is not None and getattr(self.cache, "enabled", False):
                     try:
                         key = f"md:{symbol}:{interval}:{outputsize}"
-                        self.cache.set(key, live_df.to_json(date_format='iso'))
+                        self.cache.set(key, live_df.to_json(date_format="iso"))
                     except Exception:
                         pass
                 return live_df
@@ -109,22 +111,15 @@ class MarketDataFetcher:
             low = np.minimum(open_, close) - np.abs(rng.normal(0, 0.5, size=periods))
             volume = rng.integers(1000, 10000, size=periods)
 
-            df = pd.DataFrame({
-                'datetime': idx,
-                'open': open_,
-                'high': high,
-                'low': low,
-                'close': close,
-                'volume': volume
-            })
-            df.set_index('datetime', inplace=True)
+            df = pd.DataFrame({"datetime": idx, "open": open_, "high": high, "low": low, "close": close, "volume": volume})
+            df.set_index("datetime", inplace=True)
 
             # Save to cache if available
-            if self.cache is not None and getattr(self.cache, 'enabled', False):
+            if self.cache is not None and getattr(self.cache, "enabled", False):
                 try:
                     key = f"md:{symbol}:{interval}:{outputsize}"
                     # store as json string
-                    self.cache.set(key, df.to_json(date_format='iso'))
+                    self.cache.set(key, df.to_json(date_format="iso"))
                 except Exception:
                     pass
 

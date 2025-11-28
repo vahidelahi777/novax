@@ -25,20 +25,21 @@ SignalSide = Literal["LONG", "SHORT", None]
 
 # ─────────────────────────── Config ─────────────────────────── #
 
+
 @dataclass
 class RiskConfig:
-    atr_sl_multiplier: float = 1.5       # چند برابر ATR برای SL پشت سویینگ نقدینگی
-    atr_tp1_multiplier: float = 2.0      # چند برابر ATR برای TP1
-    atr_tp2_multiplier: float = 3.0      # چند برابر ATR برای TP2
-    min_rr: float = 1.2                  # حداقل ریسک به ریوارد قابل قبول (relaxed for testing)
-    min_bars: int = 80                   # حداقل کندل برای تحلیل
-    ema_pullback_atr_factor: float = 1.1 # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (further relaxed for signal generation)
-    liquidity_lookback: int = 50         # تعداد کندل برای تشخیص سویینگ نقدینگی (increased)
-    bos_lookback: int = 10               # تعداد کندل قبل از rejection برای BOS
-    ssl_period: int = 10                 # پریود SSL
-    use_percent_targets: bool = False    # اگر True باشد از درصد استفاده می‌کند نه ATR
-    tp1_percent: float = 1.5             # در حالت درصدی
-    tp2_percent: float = 2.5             # در حالت درصدی
+    atr_sl_multiplier: float = 1.5  # چند برابر ATR برای SL پشت سویینگ نقدینگی
+    atr_tp1_multiplier: float = 2.0  # چند برابر ATR برای TP1
+    atr_tp2_multiplier: float = 3.0  # چند برابر ATR برای TP2
+    min_rr: float = 1.2  # حداقل ریسک به ریوارد قابل قبول (relaxed for testing)
+    min_bars: int = 80  # حداقل کندل برای تحلیل
+    ema_pullback_atr_factor: float = 1.1  # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (further relaxed for signal generation)
+    liquidity_lookback: int = 50  # تعداد کندل برای تشخیص سویینگ نقدینگی (increased)
+    bos_lookback: int = 10  # تعداد کندل قبل از rejection برای BOS
+    ssl_period: int = 10  # پریود SSL
+    use_percent_targets: bool = False  # اگر True باشد از درصد استفاده می‌کند نه ATR
+    tp1_percent: float = 1.5  # در حالت درصدی
+    tp2_percent: float = 2.5  # در حالت درصدی
 
 
 class SignalGenerator:
@@ -62,8 +63,7 @@ class SignalGenerator:
         try:
             if len(df) < self.risk_config.min_bars:
                 logger.warning(
-                    "Insufficient data for %s: %d bars (need at least %d)",
-                    symbol, len(df), self.risk_config.min_bars
+                    "Insufficient data for %s: %d bars (need at least %d)", symbol, len(df), self.risk_config.min_bars
                 )
                 return None
 
@@ -94,9 +94,7 @@ class SignalGenerator:
             ema_20 = self.indicators.calculate_ema(close, period=20)
             atr = self.indicators.calculate_atr(high, low, close)
 
-            support_levels, resistance_levels = self.indicators.find_support_resistance(
-                high, low, close
-            )
+            support_levels, resistance_levels = self.indicators.find_support_resistance(high, low, close)
             volume_profile_df = self.indicators.calculate_volume_profile(volume, close)
             volume_profile_summary = self._summarize_volume_profile(volume_profile_df)
 
@@ -109,9 +107,7 @@ class SignalGenerator:
             trend_label = self.sentiment_analyzer.analyze_trend(close, ema_20, ema_50)
             momentum = self.sentiment_analyzer.calculate_momentum(close)
             sentiment_raw = self.sentiment_analyzer.overall_sentiment(close, ema_50, volume)
-            confidence_label = self._normalize_confidence_label(
-                sentiment_raw.get("confidence")
-            )
+            confidence_label = self._normalize_confidence_label(sentiment_raw.get("confidence"))
             sentiment = {**sentiment_raw, "confidence": confidence_label}
             # Backwards-compatible boolean flag used in other parts of the code
             # Map the verbose `volume_trend` returned by SentimentAnalyzer to a boolean
@@ -121,9 +117,7 @@ class SignalGenerator:
                 sentiment["volume_increasing"] = False
 
             # Trend info (برای UI)
-            trend_info = self._build_trend_info(
-                current_price, current_ema_20, current_ema_50, trend_label
-            )
+            trend_info = self._build_trend_info(current_price, current_ema_20, current_ema_50, trend_label)
 
             # ── PRO STRATEGY ────────────────────────────────────────────── #
 
@@ -170,9 +164,7 @@ class SignalGenerator:
                                 signal_block = self._empty_signal_block("NO_SSL_FLIP")
                             else:
                                 # 6) Volume / POC
-                                volume_conf = self._volume_confluence(
-                                    df_local, trend_side, atr, volume_profile_df
-                                )
+                                volume_conf = self._volume_confluence(df_local, trend_side, atr, volume_profile_df)
 
                                 if not volume_conf["valid"]:
                                     signal_block = self._empty_signal_block(
@@ -268,8 +260,7 @@ class SignalGenerator:
 
             # S/R zones (Pine style)
             support_levels, resistance_levels = self.indicators.find_support_resistance_pine_style(
-                high, low, close, atr,
-                left=5, right=5, tol_mul=0.50, zone_mul=0.75, shrink=0.25, min_touches=2, max_zones=12
+                high, low, close, atr, left=5, right=5, tol_mul=0.50, zone_mul=0.75, shrink=0.25, min_touches=2, max_zones=12
             )
 
             # Volume Profile
@@ -472,7 +463,9 @@ class SignalGenerator:
         # قیمت باید نزدیک EMA50 (بر اساس ATR) باشد
         price_distance = abs(price - ema50_val)
         max_allowed = self.risk_config.ema_pullback_atr_factor * atr_val
-        logger.info(f"EMA pullback check: price={price:.2f}, ema50={ema50_val:.2f}, distance={price_distance:.2f}, max_allowed={max_allowed:.2f}")
+        logger.info(
+            f"EMA pullback check: price={price:.2f}, ema50={ema50_val:.2f}, distance={price_distance:.2f}, max_allowed={max_allowed:.2f}"
+        )
 
         if abs(price - ema50_val) > self.risk_config.ema_pullback_atr_factor * atr_val:
             logger.info("EMA pullback failed: price too far from EMA50")
@@ -857,15 +850,9 @@ class SignalGenerator:
         # Trend description (fallback to label)
         trend_desc = sentiment["trend"]
         if "صعودی" in trend_desc:
-            trend_desc = (
-                trend_desc.replace("صعودی قوی", "Strong Bullish")
-                .replace("صعودی", "Bullish")
-            )
+            trend_desc = trend_desc.replace("صعودی قوی", "Strong Bullish").replace("صعودی", "Bullish")
         elif "نزولی" in trend_desc:
-            trend_desc = (
-                trend_desc.replace("نزولی قوی", "Strong Bearish")
-                .replace("نزولی", "Bearish")
-            )
+            trend_desc = trend_desc.replace("نزولی قوی", "Strong Bearish").replace("نزولی", "Bearish")
         elif not trend_desc:
             trend_desc = "Neutral"
 
@@ -897,9 +884,7 @@ class SignalGenerator:
         if signal["type"]:
             entry_price = signal["entry"]
             stop_loss = signal["stop_loss"]
-            tp1, tp2 = (
-                signal["take_profit"] if isinstance(signal["take_profit"], tuple) else (None, None)
-            )
+            tp1, tp2 = signal["take_profit"] if isinstance(signal["take_profit"], tuple) else (None, None)
 
             lines.extend(
                 [
@@ -966,6 +951,7 @@ class SignalGenerator:
             ]
 
         import hashlib
+
         symbol_hash = int(hashlib.md5(analysis["symbol"].encode()).hexdigest(), 16)
         return insights[symbol_hash % len(insights)]
 

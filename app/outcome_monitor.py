@@ -14,7 +14,9 @@ class OutcomeMonitor:
     Monitor signal outcomes. Uses stable signal ids (UUID) stored by SignalLogger.
     """
 
-    def __init__(self, signal_logger: SignalLogger, api_key: str, database: DatabaseManager = None, lookahead_minutes: int = 60):
+    def __init__(
+        self, signal_logger: SignalLogger, api_key: str, database: DatabaseManager = None, lookahead_minutes: int = 60
+    ):
         self.signal_logger = signal_logger
         self.market_data = MarketDataFetcher(api_key)
         self.database = database
@@ -26,28 +28,24 @@ class OutcomeMonitor:
         now = datetime.utcnow()
 
         for s in signals:
-            if s.get('outcome') is not None:
+            if s.get("outcome") is not None:
                 continue
-            entry_time = datetime.fromisoformat(s['entry_time'])
+            entry_time = datetime.fromisoformat(s["entry_time"])
             if (now - entry_time) < timedelta(minutes=1):
                 continue
-            sid = s.get('signal_id')
+            sid = s.get("signal_id")
             if sid:
                 self._evaluate_signal(sid, s)
 
     def _evaluate_signal(self, signal_id: str, s: Dict[str, Any]):
-        symbol: str = s['symbol']
-        entry_price: float = s['entry_price']
-        stop_loss: Optional[float] = s.get('stop_loss')
-        target1: Optional[float] = s.get('target1')
-        target2: Optional[float] = s.get('target2')
-        side: Optional[str] = s.get('signal_type')
+        symbol: str = s["symbol"]
+        entry_price: float = s["entry_price"]
+        stop_loss: Optional[float] = s.get("stop_loss")
+        target1: Optional[float] = s.get("target1")
+        target2: Optional[float] = s.get("target2")
+        side: Optional[str] = s.get("signal_type")
 
-        df = self.market_data.get_time_series(
-            symbol,
-            interval="1min",
-            outputsize=self.lookahead_minutes
-        )
+        df = self.market_data.get_time_series(symbol, interval="1min", outputsize=self.lookahead_minutes)
         if df is None or len(df) == 0:
             return
 
@@ -60,10 +58,10 @@ class OutcomeMonitor:
 
         # Only process rows newer than the last recorded event (to avoid duplicates)
         last_event_time = None
-        events = s.get('events') or []
+        events = s.get("events") or []
         if events:
             try:
-                last_event_time = events[-1].get('close_time')
+                last_event_time = events[-1].get("close_time")
             except Exception:
                 last_event_time = None
 
@@ -84,7 +82,7 @@ class OutcomeMonitor:
             except Exception:
                 last_dt = None
         else:
-            last_dt = pd.to_datetime(s.get('entry_time')) if s.get('entry_time') else None
+            last_dt = pd.to_datetime(s.get("entry_time")) if s.get("entry_time") else None
 
         for i, row in df.iterrows():
             row_dt = _row_time_to_dt(row)
@@ -129,7 +127,7 @@ class OutcomeMonitor:
                                 mask.append(rd > last_dt and rd <= row_dt)
                         sub = df[pd.Series(mask, index=df.index)]
                     else:
-                        sub = df.loc[:row.name]
+                        sub = df.loc[: row.name]
 
                     if side == "LONG":
                         max_price = float(sub["close"].max()) if not sub.empty else float(price)
@@ -149,7 +147,11 @@ class OutcomeMonitor:
                     outcome,
                     close_time,
                     close_price,
-                    int((pd.to_datetime(close_time) - pd.to_datetime(s.get('entry_time'))).total_seconds() // 60) if s.get('entry_time') else None,
+                    (
+                        int((pd.to_datetime(close_time) - pd.to_datetime(s.get("entry_time"))).total_seconds() // 60)
+                        if s.get("entry_time")
+                        else None
+                    ),
                     reason,
                     hit_target=hit_target,
                     max_reached_pct=max_reached_pct,
@@ -158,9 +160,18 @@ class OutcomeMonitor:
                 # Save outcome to PostgreSQL database
                 if self.database:
                     self.database.update_signal_outcome(
-                        signal_id, outcome, close_time, close_price,
-                        int((pd.to_datetime(close_time) - pd.to_datetime(s.get('entry_time'))).total_seconds() // 60) if s.get('entry_time') else None,
-                        reason, hit_target, max_reached_pct
+                        signal_id,
+                        outcome,
+                        close_time,
+                        close_price,
+                        (
+                            int((pd.to_datetime(close_time) - pd.to_datetime(s.get("entry_time"))).total_seconds() // 60)
+                            if s.get("entry_time")
+                            else None
+                        ),
+                        reason,
+                        hit_target,
+                        max_reached_pct,
                     )
 
                 # do not break — continue monitoring to capture subsequent events
@@ -168,7 +179,9 @@ class OutcomeMonitor:
         # events already appended during iteration; top-level outcome handled in update_outcome
         return
 
-    async def monitor_signal_by_id(self, signal_id: str, telegram_notifier=None, max_wait_minutes: int = 240, poll_interval: int = 60):
+    async def monitor_signal_by_id(
+        self, signal_id: str, telegram_notifier=None, max_wait_minutes: int = 240, poll_interval: int = 60
+    ):
         """
         Asynchronously monitor a single signal stored in Redis by its stable id.
         """
@@ -194,7 +207,7 @@ class OutcomeMonitor:
                 s = self.signal_logger.get_signal(signal_id)
                 if s is None:
                     return
-                if s.get('outcome') is not None:
+                if s.get("outcome") is not None:
                     return
 
                 self._evaluate_signal(signal_id, s)
@@ -206,9 +219,9 @@ class OutcomeMonitor:
                 # If outcome has been set and we haven't notified yet, send a one-time notification
                 notified = False
                 try:
-                    if s2.get('outcome') is not None and telegram_notifier is not None and not s2.get('notified'):
-                        last_event = (s2.get('events') or [])[-1] if s2.get('events') else None
-                        reason = last_event.get('reason') if last_event else None
+                    if s2.get("outcome") is not None and telegram_notifier is not None and not s2.get("notified"):
+                        last_event = (s2.get("events") or [])[-1] if s2.get("events") else None
+                        reason = last_event.get("reason") if last_event else None
                         msg = f"Signal outcome for {s2['symbol']}: {s2.get('outcome').upper()} — {reason}"
                         try:
                             await telegram_notifier.send_message(msg)
@@ -216,7 +229,7 @@ class OutcomeMonitor:
                             try:
                                 sigtmp = self.signal_logger.get_signal(signal_id)
                                 if sigtmp is not None:
-                                    sigtmp['notified'] = True
+                                    sigtmp["notified"] = True
                                     self.signal_logger.redis.set(f"signal:{signal_id}", json.dumps(sigtmp))
                             except Exception:
                                 pass

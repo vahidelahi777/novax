@@ -138,8 +138,8 @@ class TradingBot:
             signals = self.signal_logger.get_all_signals_redis()
             outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key, self.database)
             for s in signals:
-                sid = s.get('signal_id')
-                if sid and s.get('outcome') is None:
+                sid = s.get("signal_id")
+                if sid and s.get("outcome") is None:
                     try:
                         asyncio.create_task(outcome_monitor.monitor_signal_by_id(sid, telegram_notifier=self.telegram))
                     except Exception:
@@ -198,6 +198,7 @@ class TradingBot:
             try:
                 if self.cache and self.cache.enabled:
                     import json as _json
+
                     ts = datetime.utcnow().isoformat()
                     key = f"analysis:latest:{symbol}"
                     body_key = f"analysis:{symbol}:{ts}"
@@ -214,16 +215,19 @@ class TradingBot:
 
                 if success:
                     # Log signal in Redis & SQLite and get signal_id for monitoring
-                    signal_id = self.signal_logger.log_signal({
-                        "symbol": symbol,
-                        "entry_time": datetime.utcnow().isoformat(),
-                        "entry_price": analysis["price"]["current"],
-                        "stop_loss": analysis["signal"].get("stop_loss"),
-                        "target1": analysis["signal"].get("take_profit", (None, None))[0],
-                        "target2": analysis["signal"].get("take_profit", (None, None))[1],
-                        "signal_type": analysis["signal"]["type"],
-                        "confidence": analysis["sentiment"]["confidence"],
-                    }, message_id=str(message_id))
+                    signal_id = self.signal_logger.log_signal(
+                        {
+                            "symbol": symbol,
+                            "entry_time": datetime.utcnow().isoformat(),
+                            "entry_price": analysis["price"]["current"],
+                            "stop_loss": analysis["signal"].get("stop_loss"),
+                            "target1": analysis["signal"].get("take_profit", (None, None))[0],
+                            "target2": analysis["signal"].get("take_profit", (None, None))[1],
+                            "signal_type": analysis["signal"]["type"],
+                            "confidence": analysis["sentiment"]["confidence"],
+                        },
+                        message_id=str(message_id),
+                    )
 
                     # Save to PostgreSQL database
                     if signal_id:
@@ -238,16 +242,20 @@ class TradingBot:
                             "signal_type": analysis["signal"]["type"],
                             "confidence": analysis["sentiment"]["confidence"],
                             "message_id": str(message_id),
-                            "outcome": None
+                            "outcome": None,
                         }
                         self.database.save_signal(db_signal_data)
 
                     # Spawn an async monitor task for this signal (best-effort)
                     try:
-                        outcome_monitor = OutcomeMonitor(self.signal_logger, self.api_config.twelve_data_api_key, self.database)
+                        outcome_monitor = OutcomeMonitor(
+                            self.signal_logger, self.api_config.twelve_data_api_key, self.database
+                        )
                         # run but don't await
                         if signal_id:
-                            asyncio.create_task(outcome_monitor.monitor_signal_by_id(signal_id, telegram_notifier=self.telegram))
+                            asyncio.create_task(
+                                outcome_monitor.monitor_signal_by_id(signal_id, telegram_notifier=self.telegram)
+                            )
                     except Exception:
                         logger.debug("Failed to start per-signal outcome monitor")
 
@@ -329,10 +337,7 @@ async def main_with_scheduler():
 
     scheduler = AsyncDailyScheduler(daily_job, hour=23, minute=0)
 
-    await asyncio.gather(
-        bot.run_continuous(interval_minutes=5),
-        scheduler.start()
-    )
+    await asyncio.gather(bot.run_continuous(interval_minutes=5), scheduler.start())
 
 
 if __name__ == "__main__":

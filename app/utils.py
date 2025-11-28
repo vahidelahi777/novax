@@ -3,6 +3,7 @@
 Contains a small JSON-safe serializer to normalize numpy/pandas values before
 storing them in Redis or SQLite as JSON.
 """
+
 import math
 import json
 from datetime import datetime, date
@@ -50,7 +51,7 @@ def json_safe(obj: Any):
     if isinstance(obj, (pd.Series, pd.Index)):
         return obj.tolist()
     if isinstance(obj, (pd.DataFrame,)):
-        return obj.to_dict(orient='records')
+        return obj.to_dict(orient="records")
 
     # date
     if isinstance(obj, date):
