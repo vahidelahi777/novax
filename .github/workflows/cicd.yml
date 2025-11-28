@@ -113,7 +113,7 @@ jobs:
         script: |
           cd /opt/novax
           git pull origin main
-          docker-compose down
-          docker-compose pull
-          docker-compose up -d
-          docker-compose logs -f --tail=50 novax-bot
+          docker compose down
+          docker compose pull
+          docker compose up -d
+          docker compose logs -f --tail=50 novax-bot
