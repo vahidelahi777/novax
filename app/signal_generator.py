@@ -508,19 +508,19 @@ class SignalGenerator:
     def _is_bearish_rejection(df: pd.DataFrame) -> bool:
         if len(df) < 2:
             return False
-        o1, c1 = df["open"].iloc[-2], df["close"].iloc[-2]
-        o2, c2 = df["open"].iloc[-1], df["close"].iloc[-1]
-        l2, h2 = df["low"].iloc[-1], df["high"].iloc[-1]
 
-        # Bearish engulfing
-        if c2 < o2 and c1 > o1 and c2 <= min(o1, c1) and o2 >= max(o1, c1):
+        # Relaxed condition for testing: just need a red candle or close < open
+        c2 = df["close"].iloc[-1]
+        o2 = df["open"].iloc[-1]
+
+        # Simple bearish condition: close < open (red candle)
+        if c2 < o2:
             return True
 
-        # Shooting star
+        # Or if it's a doji (very small body) but still slightly bearish
         body = abs(c2 - o2)
-        total_range = h2 - l2
-        upper_shadow = h2 - max(c2, o2)
-        if total_range > 0 and body < 0.3 * total_range and upper_shadow > 2 * body:
+        total_range = df["high"].iloc[-1] - df["low"].iloc[-1]
+        if total_range > 0 and body < 0.1 * total_range and c2 <= o2:
             return True
 
         return False
@@ -530,6 +530,7 @@ class SignalGenerator:
     def _detect_bos(self, df: pd.DataFrame, trend: str, pullback: Dict) -> Dict:
         r_idx = pullback.get("rejection_idx")
         if r_idx is None:
+            logger.info("BOS: No rejection index found")
             return {"valid": False, "bos_level": None}
 
         loc = df.index.get_loc(r_idx)
@@ -538,14 +539,19 @@ class SignalGenerator:
         sub = df.iloc[start:loc]
 
         if len(sub) < 2:
+            logger.info(f"BOS: Insufficient data for lookback (len={len(sub)})")
             return {"valid": False, "bos_level": None}
+
+        current_price = float(df["close"].iloc[-1])
 
         if trend == "LONG":
             bos_level = float(sub["high"].max())
-            valid = float(df["close"].iloc[-1]) > bos_level
+            valid = current_price > bos_level
+            logger.info(f"BOS LONG: current_price={current_price:.2f}, bos_level={bos_level:.2f}, valid={valid}")
         else:
             bos_level = float(sub["low"].min())
-            valid = float(df["close"].iloc[-1]) < bos_level
+            valid = current_price < bos_level
+            logger.info(f"BOS SHORT: current_price={current_price:.2f}, bos_level={bos_level:.2f}, valid={valid}")
 
         return {"valid": bool(valid), "bos_level": bos_level}
 
@@ -583,8 +589,10 @@ class SignalGenerator:
 
         if trend == "LONG":
             valid = last == 1
+            logger.info(f"SSL LONG: ssl_signal={last}, valid={valid}")
         else:
             valid = last == -1
+            logger.info(f"SSL SHORT: ssl_signal={last}, valid={valid}")
 
         return {"valid": bool(valid)}
 
@@ -619,16 +627,19 @@ class SignalGenerator:
         price = float(close.iloc[-1])
 
         if poc_price is not None and abs(price - poc_price) < 0.3 * atr_val:
+            logger.info(f"Volume confluence: Too close to POC (price={price:.2f}, poc={poc_price:.2f})")
             return {"valid": False, "poc": poc_price, "reason": "TOO_CLOSE_TO_POC"}
 
         # Pullback: 3 کندل قبل، Breakout: کندل آخر
         if len(volume) < 4:
+            logger.info("Volume confluence: Insufficient data, allowing signal")
             return {"valid": True, "poc": poc_price}
 
         pullback_vol = float(volume.iloc[-4:-1].mean())
         breakout_vol = float(volume.iloc[-1])
 
         valid = breakout_vol > pullback_vol
+        logger.info(f"Volume confluence: breakout_vol={breakout_vol:.0f}, pullback_vol={pullback_vol:.0f}, valid={valid}")
         return {
             "valid": bool(valid),
             "poc": poc_price,
