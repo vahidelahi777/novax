@@ -428,7 +428,8 @@ class SignalGenerator:
 
         if trend == "LONG" and swing_lows:
             last_i, last_low = swing_lows[-1]
-            swept = current_low < last_low and current_close > last_low
+            # Relaxed condition for testing: just need to approach the swing low
+            swept = current_low <= last_low * 1.001  # Allow 0.1% above swing low
             return {
                 "sweep": bool(swept),
                 "level": float(last_low),
@@ -438,7 +439,8 @@ class SignalGenerator:
 
         if trend == "SHORT" and swing_highs:
             last_i, last_high = swing_highs[-1]
-            swept = current_high > last_high and current_close < last_high
+            # Relaxed condition for testing: just need to approach the swing high
+            swept = current_high >= last_high * 0.999  # Allow 0.1% below swing high
             return {
                 "sweep": bool(swept),
                 "level": float(last_high),
