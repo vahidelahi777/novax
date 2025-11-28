@@ -487,41 +487,118 @@ class SignalGenerator:
     def _is_bullish_rejection(df: pd.DataFrame) -> bool:
         if len(df) < 2:
             return False
+        # Multi-condition bearish rejection detector
+        c2 = float(df["close"].iloc[-1])
+        o2 = float(df["open"].iloc[-1])
+        h2 = float(df["high"].iloc[-1])
+        l2 = float(df["low"].iloc[-1])
+        vol2 = float(df["volume"].iloc[-1]) if "volume" in df.columns else 0.0
 
-        # Relaxed condition for testing: just need a green candle or close > open
-        c2 = df["close"].iloc[-1]
-        o2 = df["open"].iloc[-1]
+        c1 = float(df["close"].iloc[-2])
+        o1 = float(df["open"].iloc[-2])
+        h1 = float(df["high"].iloc[-2])
+        l1 = float(df["low"].iloc[-2])
+        vol1 = float(df["volume"].iloc[-2]) if "volume" in df.columns else 0.0
 
-        # Simple bullish condition: close > open (green candle)
-        if c2 > o2:
-            return True
-
-        # Or if it's a doji (very small body) but still slightly bullish
         body = abs(c2 - o2)
-        total_range = df["high"].iloc[-1] - df["low"].iloc[-1]
-        if total_range > 0 and body < 0.1 * total_range and c2 >= o2:
+        total_range = max(h2 - l2, 1e-9)
+        prev_body = abs(c1 - o1)
+        prev_range = max(h1 - l1, 1e-9)
+
+        # Volume-based thresholds (relaxed to account for dummy volumes)
+        vol_ok = (vol1 > 0 and vol2 >= 0.8 * vol1) or vol1 == 0
+
+        logger.info(
+            f"Bearish rejection debug: prev_o={o1}, prev_c={c1}, o={o2}, c={c2}, h={h2}, l={l2}, vol1={vol1}, vol2={vol2}, vol_ok={vol_ok}"
+        )
+
+        # 1) Simple red candle -> immediate rejection
+        if c2 < o2 and vol_ok:
+            logger.info("Bearish rejection matched: simple red candle")
             return True
 
-        return False
+        # 2) Weak engulfing: previous candle bullish and current candle closes at or below previous open
+        if c1 > o1 and c2 <= o1 and vol_ok:
+            logger.info("Bearish rejection matched: weak engulf / close <= prev open")
+            return True
 
-    @staticmethod
+        # 3) Shooting star style (large upper shadow + small body + close lower) with volume preservation
+        upper_shadow = h2 - max(c2, o2)
+        if body < 0.2 * total_range and upper_shadow > 1.5 * body and c2 <= o2 and vol_ok:
+            logger.info("Bearish rejection matched: shooting-star like upper shadow")
+            return True
+
+        # 4) Relaxed doji-ish rejection (small body but slightly bearish)
+        if body < 0.15 * total_range and c2 <= o2 and vol_ok:
+            logger.info("Bearish rejection matched: relaxed doji-ish body")
+            return True
+
+        # 5) Two-candle bearish confirmation: previous big wick up and current red confirming
+        prev_upper_wick = h1 - max(c1, o1)
+        if prev_upper_wick > 2 * prev_body and c2 < o1 and vol_ok:
+            logger.info("Bearish rejection matched: prev wick up + current close below prev open")
+            return True
+
+        # If none matched, no rejection
+        logger.info("Bearish rejection: no pattern matched")
+        return False
     def _is_bearish_rejection(df: pd.DataFrame) -> bool:
+        # Require at least 2 bars; if we want multi-candle patterns we may need 3
         if len(df) < 2:
             return False
 
-        # Relaxed condition for testing: just need a red candle or close < open
-        c2 = df["close"].iloc[-1]
-        o2 = df["open"].iloc[-1]
+        # Latest and previous candles
+        c2 = float(df["close"].iloc[-1])
+        o2 = float(df["open"].iloc[-1])
+        h2 = float(df["high"].iloc[-1])
+        l2 = float(df["low"].iloc[-1])
+        vol2 = float(df["volume"].iloc[-1]) if "volume" in df.columns else 0
 
-        # Simple bearish condition: close < open (red candle)
+        c1 = float(df["close"].iloc[-2])
+        o1 = float(df["open"].iloc[-2])
+        h1 = float(df["high"].iloc[-2])
+        l1 = float(df["low"].iloc[-2])
+        vol1 = float(df["volume"].iloc[-2]) if "volume" in df.columns else 0
+
+        # Basic logging for debugging
+        logger.info(
+            f"Bearish rejection debug: prev_open={o1}, prev_close={c1}, open={o2}, close={c2}, high={h2}, low={l2}, vol1={vol1}, vol2={vol2}"
+        )
+
+        # Condition 1: simple red candle (close < open)
         if c2 < o2:
+            logger.info("Bearish rejection: simple red candle")
             return True
 
-        # Or if it's a doji (very small body) but still slightly bearish
-        body = abs(c2 - o2)
-        total_range = df["high"].iloc[-1] - df["low"].iloc[-1]
-        if total_range > 0 and body < 0.1 * total_range and c2 <= o2:
+        # Condition 2: weak engulfing (prev candle bullish, current closes at or below prev open)
+        if c1 > o1 and c2 <= o1:
+            logger.info("Bearish rejection: weak engulfing / closes below prev open")
             return True
+
+        # Condition 3: long upper wick (shooting-star like) with close below or near open
+        body = abs(c2 - o2)
+        total_range = max(h2 - l2, 1e-6)
+        upper_shadow = h2 - max(c2, o2)
+        # If body is small, upper shadow is big and it closes below or near open, accept
+        if body < 0.2 * total_range and upper_shadow > 1.5 * body and c2 <= o2:
+            logger.info("Bearish rejection: long upper wick (shooting-star) detected")
+            return True
+
+        # Condition 4: small body (doji-like) but bearish close with some volume confirmation
+        body_ratio = body / total_range if total_range > 0 else 0
+        avg_vol = df["volume"].iloc[-20:].mean() if ("volume" in df.columns and len(df) >= 20) else None
+        vol_ok = True if avg_vol is None else vol2 >= 0.8 * avg_vol
+        if body_ratio < 0.15 and c2 <= o2 and vol_ok:
+            logger.info("Bearish rejection: small body but bearish and volume check passed (dojiish)")
+            return True
+
+        # Condition 5: multi-candle confirmation - if previous candle was strong bullish spike and current is bearish-sized
+        if len(df) >= 3:
+            c0 = float(df["close"].iloc[-3])
+            o0 = float(df["open"].iloc[-3])
+            if (c0 > o0 and c1 < o1 and c2 <= o1):
+                logger.info("Bearish rejection: multi-candle setup detected (bullish then bearish then close below)")
+                return True
 
         return False
 
@@ -984,13 +1061,27 @@ class SignalGenerator:
         - Must have a valid signal type (LONG/SHORT)
         - Sentiment confidence must be at least MEDIUM
         """
+        import os
+
         signal = analysis.get("signal", {})
         sentiment = analysis.get("sentiment", {})
 
+        # Debug logging for why a signal would be blocked
+        conf = sentiment.get("confidence")
+
         if not signal.get("type"):
+            logger.debug("should_send_signal: blocked - no signal type")
             return False
 
-        if sentiment.get("confidence") not in ("HIGH", "MEDIUM"):
-            return False
+        # Allow overriding confidence threshold via environment for testing
+        allow_low = os.getenv("NOVAX_ALLOW_LOW_CONFIDENCE", "0") in ("1", "true", "True")
 
-        return True
+        if conf in ("HIGH", "MEDIUM"):
+            logger.debug(f"should_send_signal: allowed - confidence={conf}")
+            return True
+        if conf == "LOW" and allow_low:
+            logger.debug("should_send_signal: allowed - LOW confidence override enabled")
+            return True
+
+        logger.debug(f"should_send_signal: blocked - confidence={conf}")
+        return False
