@@ -28,7 +28,7 @@ class Signal(Base):
     id = Column(Integer, primary_key=True)
     signal_id = Column(String(64), unique=True, nullable=False, index=True)
     symbol = Column(String(20), nullable=False, index=True)
-    entry_time = Column(DateTime, nullable=False, index=True)
+    entry_time = Column(DateTime(timezone=True), nullable=False, index=True)
     entry_price = Column(Numeric(20, 8), nullable=False)
     stop_loss = Column(Numeric(20, 8))
     target1 = Column(Numeric(20, 8))
@@ -37,12 +37,12 @@ class Signal(Base):
     confidence = Column(String(10))
     message_id = Column(String(50))
     outcome = Column(String(10), index=True)
-    close_time = Column(DateTime)
+    close_time = Column(DateTime(timezone=True))
     close_price = Column(Numeric(20, 8))
     duration = Column(Integer)
     reason = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationship
     events = relationship("SignalEvent", back_populates="signal", cascade="all, delete-orphan")
@@ -55,15 +55,15 @@ class SignalEvent(Base):
 
     id = Column(Integer, primary_key=True)
     signal_id = Column(String(64), ForeignKey("signals.signal_id", ondelete="CASCADE"), nullable=False, index=True)
-    event_ts = Column(DateTime, nullable=False)
+    event_ts = Column(DateTime(timezone=True), nullable=False)
     outcome = Column(String(10))
-    close_time = Column(DateTime)
+    close_time = Column(DateTime(timezone=True))
     close_price = Column(Numeric(20, 8))
     duration = Column(Integer)
     reason = Column(Text)
     hit_target = Column(String(10))
     max_reached_pct = Column(Numeric(10, 4))
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
     # Relationship
     signal = relationship("Signal", back_populates="events")
@@ -76,14 +76,14 @@ class MarketData(Base):
 
     id = Column(Integer, primary_key=True)
     symbol = Column(String(20), nullable=False)
-    timestamp = Column(DateTime, nullable=False)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
     open_price = Column(Numeric(20, 8), nullable=False)
     high_price = Column(Numeric(20, 8), nullable=False)
     low_price = Column(Numeric(20, 8), nullable=False)
     close_price = Column(Numeric(20, 8), nullable=False)
     volume = Column(Numeric(20, 8))
     timeframe = Column(String(10), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
     __table_args__ = (
         Index("idx_market_data_symbol_timestamp", "symbol", "timestamp"),
@@ -107,7 +107,7 @@ class TradingPerformance(Base):
     avg_loss = Column(Numeric(20, 8))
     max_drawdown = Column(Numeric(20, 8))
     sharpe_ratio = Column(Numeric(10, 4))
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
 
 class MLModelPrediction(Base):
@@ -122,7 +122,7 @@ class MLModelPrediction(Base):
     prediction_class = Column(String(10))
     confidence = Column(Numeric(5, 4))
     features_used = Column(Text)  # JSON string
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
 
 class DatabaseManager:
