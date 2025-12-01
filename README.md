@@ -97,7 +97,35 @@ make build      # Build Docker image
 | `TELEGRAM_STARTUP_CHAT_ID` | Startup notifications channel | No | Same as main chat |
 | `TWELVE_DATA_API_KEY` | Twelve Data API key for market data | Yes | - |
 | `REDIS_HOST` | Redis server hostname | No | `redis` |
-| `REDIS_PORT` | Redis server port | No | `6379` |
+| `ANALYSIS_INTERVAL_MINUTES` | How often (in minutes) to run the analysis cycle | No | `1` |
+| `TIMEFRAME` | The chart timeframe to analyze (e.g., `5min`, `1h`) | No | `5min` |
+| `NOVAX_CHECK_REJECTION` | Enable/disable the candlestick rejection check (`1` or `0`) | No | `1` |
+| `NOVAX_CHECK_BOS` | Enable/disable the Break of Structure check (`1` or `0`) | No | `1` |
+| `NOVAX_CHECK_SSL` | Enable/disable the SSL Flip check (`1` or `0`) | No | `1` |
+| `NOVAX_CHECK_VOLUME` | Enable/disable the Volume Confluence check (`1` or `0`) | No | `1` |
+| `NOVAX_ALLOW_LOW_CONFIDENCE` | Allow signals with 'Low' confidence (`1` or `0`) | No | `0` |
+
+## 📈 PRO Trading Strategy
+
+The bot's core logic is the "PRO Strategy," a multi-layered approach to identify high-probability trade setups. It ensures that multiple market conditions align before generating a signal.
+
+Here is the step-by-step process for a **SELL (SHORT)** signal (the logic is inverted for BUY signals):
+
+1.  **Confirm Bearish Trend**: The trend is confirmed as bearish only if the current price is below the EMA50 and the faster EMA20 is also below the EMA50.
+2.  **Detect Liquidity Sweep**: The strategy waits for the price to briefly spike *above* a recent swing high. This move is interpreted as a "liquidity grab," designed to take out stop-loss orders.
+3.  **Wait for a Pullback to EMA50**: After the sweep, the price must return to the EMA50, which acts as a dynamic level of resistance.
+4.  **Identify Bearish Rejection**: As the price tests the EMA50, the bot looks for a clear candlestick rejection pattern. This is a critical confirmation that sellers are stepping in. The bot can detect multiple patterns, including:
+    *   Simple red (bearish) candles
+    *   Shooting star patterns (long upper wicks)
+    *   Bearish engulfing patterns
+    *   Doji candles indicating indecision followed by a bearish move
+5.  **Get Final Confirmations (Optional)**: For higher-quality signals, the strategy can wait for up to three additional confirmations. These can be toggled on or off using the environment variables listed above.
+    *   **Break of Structure (BOS)**: The price must break *below* a recent swing low, confirming a shift in market structure.
+    *   **SSL Flip**: The SSL (Semaphore Signal Level) indicator must flip to a bearish state.
+    *   **Volume Confluence**: The bot analyzes trading volume to confirm that the rejection was backed by significant selling pressure.
+6.  **Calculate Risk vs. Reward**: If all conditions are met, the bot calculates the Stop Loss and Take Profit levels. A signal is only generated if the potential profit is at least 1.2 times the potential loss.
+
+This layered approach ensures the bot only trades when there is strong confluence across trend, structure, and momentum.
 | `REDIS_PASSWORD` | Redis password | No | - |
 | `SYMBOL` | Trading symbol | No | `XAU/USD` |
 | `TIMEFRAME` | Analysis timeframe | No | `5min` |

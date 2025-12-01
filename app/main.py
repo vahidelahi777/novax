@@ -323,31 +323,29 @@ class TradingBot:
         async def task(sym):
             async with sem:
                 try:
+                    # This entire block is now wrapped in a try/except to ensure
+                    # that an error processing one symbol does not crash the entire cycle.
                     last_db_ts = self.database.get_last_market_data_timestamp(sym, self.interval)
-                except Exception:
-                    last_db_ts = None
-
-                prev_ts = self.last_processed_ts.get(sym)
-                # If there's no new bar since last processed, skip analysis
-                try:
-                    if last_db_ts is not None and prev_ts is not None and last_db_ts <= prev_ts:
+                    
+                    prev_ts = self.last_processed_ts.get(sym)
+                    if last_db_ts and prev_ts and last_db_ts <= prev_ts:
                         logger.debug(f"Skipping {sym} — no new bar since {prev_ts}")
                         return sym, True
-                except Exception:
-                    # In case of comparison issues, fallback to running
-                    pass
 
-                ok = await self.analyze_and_notify(sym)
+                    ok = await self.analyze_and_notify(sym)
 
-                # Update last_processed_ts from DB after analysis
-                try:
+                    # Update last_processed_ts from DB after analysis
                     new_ts = self.database.get_last_market_data_timestamp(sym, self.interval)
-                    if new_ts is not None:
+                    if new_ts:
                         self.last_processed_ts[sym] = new_ts
-                except Exception:
-                    pass
+                    
+                    return sym, ok
 
-                return sym, ok
+                except Exception as e:
+                    logger.error(f"CRITICAL: Unhandled exception in analysis task for {sym}: {e}", exc_info=True)
+                    # Optionally send a Telegram alert for critical failures
+                    await self.telegram.send_error(f"Critical error in {sym} analysis task: {e}")
+                    return sym, False
 
         tasks = [asyncio.create_task(task(s)) for s in self.symbols]
         results = await asyncio.gather(*tasks)
@@ -406,7 +404,11 @@ async def main_with_scheduler():
 
     scheduler = AsyncDailyScheduler(daily_job, hour=23, minute=0)
 
-    await asyncio.gather(bot.run_continuous(interval_minutes=5), scheduler.start())
+    # Analysis interval in minutes (from environment or default 1 minute)
+    analysis_interval = int(os.getenv("ANALYSIS_INTERVAL_MINUTES", "1"))
+    logger.info(f"Starting continuous analysis with {analysis_interval} minute interval")
+
+    await asyncio.gather(bot.run_continuous(interval_minutes=analysis_interval), scheduler.start())
 
 
 if __name__ == "__main__":

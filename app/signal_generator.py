@@ -563,9 +563,20 @@ class SignalGenerator:
             return True
 
         # If none matched, no rejection
-        logger.info("Bearish rejection: no pattern matched")
+        logger.info("Bullish rejection: no pattern matched")
         return False
+
+    @staticmethod
     def _is_bearish_rejection(df: pd.DataFrame) -> bool:
+        """
+        Bearish rejection detector for SHORT signals (price rejecting from resistance/EMA).
+        Checks multiple candlestick patterns:
+        1. Simple red candle
+        2. Weak engulfing
+        3. Shooting star (long upper wick)
+        4. Doji-like with bearish close
+        5. Multi-candle bearish confirmation
+        """
         # Require at least 2 bars; if we want multi-candle patterns we may need 3
         if len(df) < 2:
             return False
@@ -585,17 +596,17 @@ class SignalGenerator:
 
         # Basic logging for debugging
         logger.info(
-            f"Bearish rejection debug: prev_open={o1}, prev_close={c1}, open={o2}, close={c2}, high={h2}, low={l2}, vol1={vol1}, vol2={vol2}"
+            f"Bearish rejection debug: prev_open={o1:.2f}, prev_close={c1:.2f}, open={o2:.2f}, close={c2:.2f}, high={h2:.2f}, low={l2:.2f}"
         )
 
         # Condition 1: simple red candle (close < open)
         if c2 < o2:
-            logger.info("Bearish rejection: simple red candle")
+            logger.info("✓ Bearish rejection: simple red candle")
             return True
 
         # Condition 2: weak engulfing (prev candle bullish, current closes at or below prev open)
         if c1 > o1 and c2 <= o1:
-            logger.info("Bearish rejection: weak engulfing / closes below prev open")
+            logger.info("✓ Bearish rejection: weak engulfing / closes below prev open")
             return True
 
         # Condition 3: long upper wick (shooting-star like) with close below or near open
@@ -604,7 +615,7 @@ class SignalGenerator:
         upper_shadow = h2 - max(c2, o2)
         # If body is small, upper shadow is big and it closes below or near open, accept
         if body < 0.2 * total_range and upper_shadow > 1.5 * body and c2 <= o2:
-            logger.info("Bearish rejection: long upper wick (shooting-star) detected")
+            logger.info("✓ Bearish rejection: long upper wick (shooting-star) detected")
             return True
 
         # Condition 4: small body (doji-like) but bearish close with some volume confirmation
@@ -612,7 +623,7 @@ class SignalGenerator:
         avg_vol = df["volume"].iloc[-20:].mean() if ("volume" in df.columns and len(df) >= 20) else None
         vol_ok = True if avg_vol is None else vol2 >= 0.8 * avg_vol
         if body_ratio < 0.15 and c2 <= o2 and vol_ok:
-            logger.info("Bearish rejection: small body but bearish and volume check passed (dojiish)")
+            logger.info("✓ Bearish rejection: small body but bearish and volume check passed (dojiish)")
             return True
 
         # Condition 5: multi-candle confirmation - if previous candle was strong bullish spike and current is bearish-sized
@@ -620,9 +631,10 @@ class SignalGenerator:
             c0 = float(df["close"].iloc[-3])
             o0 = float(df["open"].iloc[-3])
             if (c0 > o0 and c1 < o1 and c2 <= o1):
-                logger.info("Bearish rejection: multi-candle setup detected (bullish then bearish then close below)")
+                logger.info("✓ Bearish rejection: multi-candle setup detected (bullish then bearish then close below)")
                 return True
 
+        logger.info("✗ Bearish rejection: no pattern matched")
         return False
 
     # ─────────────────────────── BOS ─────────────────────────── #

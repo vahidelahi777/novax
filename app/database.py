@@ -249,111 +249,67 @@ class DatabaseManager:
             return False
 
     def save_market_data(self, symbol: str, df: pd.DataFrame, timeframe: str) -> bool:
-        """Save market data to database, skipping duplicates (timestamp+symbol+timeframe)."""
+        """
+        Save market data to database using an efficient bulk upsert for PostgreSQL.
+        It attempts to insert all rows and gracefully ignores any duplicates based on the
+        unique constraint on (symbol, timeframe, timestamp).
+        """
+        if df.empty:
+            return True
+
+        rows = []
+        for idx, row in df.iterrows():
+            # Normalize timestamp to naive UTC for database storage
+            ts = pd.to_datetime(idx).tz_convert(None) if hasattr(idx, 'tzinfo') and idx.tzinfo else pd.to_datetime(idx)
+            
+            rows.append({
+                "symbol": symbol,
+                "timestamp": ts,
+                "open_price": Decimal(str(row["open"])),
+                "high_price": Decimal(str(row["high"])),
+                "low_price": Decimal(str(row["low"])),
+                "close_price": Decimal(str(row["close"])),
+                "volume": Decimal(str(row.get("volume", 0))),
+                "timeframe": timeframe,
+            })
+
         try:
             with self.get_session() as session:
-                new_records = 0
-                # Prepare list of row dicts and timezone-normalized timestamps
-                rows = []
-                for idx, row in df.iterrows():
-                    if hasattr(idx, "timestamp"):
-                        ts = pd.to_datetime(idx)
-                    else:
-                        ts = pd.to_datetime(idx)
-                    try:
-                        # Convert tz aware to naive for storage/comparison
-                        if getattr(ts, "tzinfo", None) is not None:
-                            ts = ts.tz_convert(None)
-                    except Exception:
-                        try:
-                            ts = ts.tz_localize(None)
-                        except Exception:
-                            pass
-                    rows.append(
-                        {
-                            "symbol": symbol,
-                            "timestamp": ts,
-                            "open_price": Decimal(str(row["open"])),
-                            "high_price": Decimal(str(row["high"])),
-                            "low_price": Decimal(str(row["low"])),
-                            "close_price": Decimal(str(row["close"])),
-                            "volume": Decimal(str(row["volume"])) if "volume" in row else None,
-                            "timeframe": timeframe,
-                        }
-                    )
-                # Build timestamp list from df (normalized to naive UTC)
-                timestamps = []
-                for idx, _ in df.iterrows():
-                    if hasattr(idx, "timestamp"):
-                        ts = pd.to_datetime(idx)
-                    else:
-                        ts = pd.to_datetime(idx)
-                    # Normalize tz -> naive (UTC) for DB comparisons
-                    try:
-                        if getattr(ts, "tzinfo", None) is not None:
-                            ts = ts.tz_convert(None)
-                    except Exception:
-                        # pandas returns Timestamp with tz-aware conversion method
-                        try:
-                            ts = ts.tz_localize(None)
-                        except Exception:
-                            pass
-                    timestamps.append(ts)
-
-                # Query existing timestamps in one go
-                existing_rows = (
-                    session.query(MarketData.timestamp)
-                    .filter(MarketData.symbol == symbol, MarketData.timeframe == timeframe, MarketData.timestamp.in_(timestamps))
-                    .all()
-                )
-                existing_ts_set = set([r[0] for r in existing_rows])
-
-                # If using Postgres, bulk upsert using ON CONFLICT, otherwise fallback to inserts
-                dialect = session.bind.dialect.name.lower() if session.bind and session.bind.dialect else ""
+                dialect = session.bind.dialect.name
+                
                 if dialect == "postgresql":
-                    try:
-                        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-                        stmt = pg_insert(MarketData.__table__).values(rows)
-                        update_cols = {
-                            "open_price": stmt.excluded.open_price,
-                            "high_price": stmt.excluded.high_price,
-                            "low_price": stmt.excluded.low_price,
-                            "close_price": stmt.excluded.close_price,
-                            "volume": stmt.excluded.volume,
-                            "timeframe": stmt.excluded.timeframe,
-                        }
-                        stmt = stmt.on_conflict_do_update(
-                            index_elements=["symbol", "timeframe", "timestamp"],
-                            set_=update_cols,
-                        )
-                        session.execute(stmt)
-                        session.commit()
-                        new_records = len(rows)
-                    except Exception as ex:
-                        logger.warning(f"Postgres upsert failed, fallback to per-row inserts: {ex}")
-                        for r in rows:
-                            if r["timestamp"] in existing_ts_set:
-                                continue
-                            record = MarketData(**r)
-                            session.add(record)
-                            new_records += 1
-                        session.commit()
-                else:
-                    # Fallback for non-Postgres: insert only non-existing timestamps
-                    for r in rows:
-                        if r["timestamp"] in existing_ts_set:
-                            continue
-                        record = MarketData(**r)
-                        session.add(record)
-                        new_records += 1
+                    from sqlalchemy.dialects.postgresql import insert as pg_insert
+                    
+                    # Using ON CONFLICT DO NOTHING is the most efficient way to handle duplicates
+                    stmt = pg_insert(MarketData).values(rows)
+                    stmt = stmt.on_conflict_do_nothing(
+                        index_elements=['symbol', 'timeframe', 'timestamp']
+                    )
+                    result = session.execute(stmt)
                     session.commit()
+                    logger.info(f"Saved {result.rowcount} new market data records for {symbol} using bulk upsert.")
+                else:
+                    # Fallback for other databases (less efficient)
+                    existing_ts = set(
+                        r[0] for r in session.query(MarketData.timestamp).filter(
+                            MarketData.symbol == symbol,
+                            MarketData.timeframe == timeframe,
+                            MarketData.timestamp.in_([r['timestamp'] for r in rows])
+                        ).all()
+                    )
+                    
+                    new_rows = [r for r in rows if r['timestamp'] not in existing_ts]
+                    if new_rows:
+                        session.bulk_insert_mappings(MarketData, new_rows)
+                        session.commit()
+                        logger.info(f"Saved {len(new_rows)} new market data records for {symbol} using fallback.")
 
-                session.commit()
-                logger.info(f"Saved {new_records} new market data records for {symbol}")
                 return True
         except Exception as e:
-            logger.error(f"Failed to save market data: {e}")
+            logger.error(f"Failed to save market data for {symbol}: {e}", exc_info=True)
+            # Rollback in case of error
+            with self.get_session() as session:
+                session.rollback()
             return False
 
     def get_signals_for_ml(self, days_back: int = 90) -> pd.DataFrame:
