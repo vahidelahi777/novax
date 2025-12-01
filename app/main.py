@@ -9,6 +9,7 @@ import sys
 from datetime import datetime
 import time
 import os
+import pandas as pd
 
 from app.signal_logger import SignalLogger
 from app.cache import MarketDataCache
@@ -211,15 +212,47 @@ class TradingBot:
                 return False
 
             # Save only new market data to database
-            try:
-                self.database.save_market_data(symbol, df, self.interval)
-                logger.debug(f"Saved {len(df)} new market data records for {symbol}")
-            except Exception as e:
-                logger.warning(f"Failed to save market data for {symbol}: {e}")
+            if not df.empty:
+                try:
+                    self.database.save_market_data(symbol, df, self.interval)
+                    logger.debug(f"Saved {len(df)} new market data records for {symbol}")
+                except Exception as e:
+                    logger.warning(f"Failed to save market data for {symbol}: {e}")
+
+            # --- FIX: Combine new data with historical data for analysis ---
+            # Fetch historical data (e.g., last 100 bars) to meet analysis requirements
+            historical_df = self.database.get_last_n_market_data(symbol, self.interval, n=100)
+            
+            if historical_df.empty:
+                logger.warning(f"Not enough historical data for {symbol} to perform analysis.")
+                # Use the newly fetched df if it's all we have, but it might not be enough
+                analysis_df = df
+            else:
+                # --- FIX: Standardize column names from database ---
+                # Rename database columns (e.g., 'open_price') to match API columns (e.g., 'open')
+                historical_df = historical_df.rename(columns={
+                    'open_price': 'open',
+                    'high_price': 'high',
+                    'low_price': 'low',
+                    'close_price': 'close'
+                })
+
+                # The database function returns data with a standard range index.
+                # We need to set the timestamp as the index and sort.
+                historical_df['timestamp'] = pd.to_datetime(historical_df['timestamp'])
+                historical_df = historical_df.set_index('timestamp')
+
+                # Combine historical and new data
+                combined_df = pd.concat([historical_df, df])
+                
+                # Sort by timestamp and remove duplicates, keeping the last entry
+                combined_df = combined_df.sort_index()
+                analysis_df = combined_df[~combined_df.index.duplicated(keep='last')]
+                logger.info(f"Combined historical and new data for {symbol}. Total bars for analysis: {len(analysis_df)}")
 
             # Avoid processing the same bar multiple times per minute by tracking last_processed_ts
             try:
-                last_bar_ts = df.index[-1]
+                last_bar_ts = analysis_df.index[-1]
                 # Normalize tz for comparison
                 try:
                     if getattr(last_bar_ts, "tz", None) is not None:
@@ -230,11 +263,11 @@ class TradingBot:
                     logger.info(f"Skipping analysis for {symbol}: already processed bar {last_bar_ts}")
                     return True
                 self.last_processed_ts[symbol] = last_bar_ts
-            except Exception:
+            except (IndexError, Exception):
                 logger.debug("Could not determine last bar timestamp for dedupe check")
 
             # Run analysis
-            analysis = self.signal_generator.analyze_symbol(df, symbol)
+            analysis = self.signal_generator.analyze_symbol(analysis_df, symbol)
             if not analysis:
                 return False
 

@@ -146,23 +146,26 @@ class MLModelPrediction(Base):
 
 class DatabaseManager:
     def get_last_market_data_timestamp(self, symbol: str, timeframe: str):
-        """Get the latest timestamp for a symbol/timeframe in market_data."""
+        """
+        Get the latest timestamp for a symbol/timeframe in market_data.
+        Returns a timezone-aware timestamp or None.
+        """
         try:
             with self.get_session() as session:
                 result = session.query(MarketData.timestamp).filter_by(symbol=symbol, timeframe=timeframe).order_by(MarketData.timestamp.desc()).first()
                 if not result:
                     return None
+                
                 ts = result[0]
-                # Normalize to naive datetime (UTC assumed)
-                try:
-                    import pandas as _pd
 
-                    ts_pd = _pd.to_datetime(ts)
-                    if getattr(ts_pd, "tzinfo", None) is not None:
-                        ts_pd = ts_pd.tz_convert(None)
-                    return ts_pd
-                except Exception:
-                    return ts
+                # --- FIX: Prevent using future timestamps ---
+                now_utc = datetime.now(ts.tzinfo)
+                if ts > now_utc:
+                    logger.warning(f"Future timestamp found in database for {symbol}: {ts}. Ignoring it to re-sync data.")
+                    return None
+                
+                # Return the timezone-aware timestamp directly
+                return ts
         except Exception as e:
             logger.error(f"Failed to get last market_data timestamp: {e}")
             return None
