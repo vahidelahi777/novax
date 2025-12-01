@@ -394,6 +394,7 @@ class DatabaseManager:
                 query = (
                     session.query(MarketData)
                     .filter(MarketData.symbol == symbol, MarketData.timeframe == timeframe)
+                    .filter(MarketData.timestamp <= func.now())
                     .order_by(MarketData.timestamp.desc())
                     .limit(int(n))
                 )

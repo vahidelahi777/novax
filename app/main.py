@@ -185,23 +185,35 @@ class TradingBot:
                 # Bulk fetch (first run or gap)
                 logger.info(f"No market data for {symbol} {self.interval}, bulk fetching 500 candles...")
                 df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=500)
+                # --- FIX: Ensure the DataFrame index is timezone-aware (UTC) for bulk fetch ---
+                if df is not None and not df.empty:
+                    if df.index.tz is None:
+                        df.index = df.index.tz_localize('UTC')
+                    else:
+                        df.index = df.index.tz_convert('UTC')
             else:
                 # Incremental fetch: only new candles
                 logger.info(f"Last market data for {symbol} {self.interval}: {last_ts}, fetching new candles...")
                 # TwelveData API does not support start_date, so fetch small batch and filter
                 df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=5)
                 if df is not None and len(df):
-                    # Normalize index timezone to naive UTC for comparison
+                    # Ensure index is timezone-aware (UTC)
                     try:
-                        if getattr(df.index, "tz", None) is not None:
-                            df.index = df.index.tz_convert(None)
+                        if df.index.tz is None:
+                            df.index = df.index.tz_localize('UTC')
+                        else:
+                            df.index = df.index.tz_convert('UTC')
                     except Exception:
                         pass
-                    # Ensure last_ts is a pandas Timestamp
+                    
+                    # Ensure last_ts is a pandas Timestamp and aware
                     try:
                         import pandas as _pd
-
                         last_ts_pd = _pd.to_datetime(last_ts)
+                        if last_ts_pd.tz is None:
+                             last_ts_pd = last_ts_pd.tz_localize('UTC')
+                        else:
+                             last_ts_pd = last_ts_pd.tz_convert('UTC')
                     except Exception:
                         last_ts_pd = last_ts
 
@@ -239,7 +251,7 @@ class TradingBot:
 
                 # The database function returns data with a standard range index.
                 # We need to set the timestamp as the index and sort.
-                historical_df['timestamp'] = pd.to_datetime(historical_df['timestamp'])
+                historical_df['timestamp'] = pd.to_datetime(historical_df['timestamp'], utc=True)
                 historical_df = historical_df.set_index('timestamp')
 
                 # Combine historical and new data
