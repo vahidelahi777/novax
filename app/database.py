@@ -110,6 +110,21 @@ class TradingPerformance(Base):
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
 
+class MLModel(Base):
+    """ML models database model"""
+
+    __tablename__ = "ml_models"
+
+    id = Column(Integer, primary_key=True)
+    version = Column(String(50), unique=True, nullable=False)
+    file_path = Column(String(255), nullable=False)
+    description = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # Relationship to predictions
+    predictions = relationship("MLModelPrediction", back_populates="model")
+
+
 class MLModelPrediction(Base):
     """ML model predictions database model"""
 
@@ -123,6 +138,10 @@ class MLModelPrediction(Base):
     confidence = Column(Numeric(5, 4))
     features_used = Column(Text)  # JSON string
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # Relationship to the model
+    model = relationship("MLModel", back_populates="predictions")
+
 
 
 class DatabaseManager:
