@@ -64,9 +64,23 @@ class WebSocketManager:
         
         while self.running:
             try:
-                logger.info(f"Connecting to WebSocket: {url}")
+                # Prepare headers for authentication
+                extra_headers = {}
+                connect_url = url
                 
-                async with websockets.connect(url, ping_interval=20, ping_timeout=10) as ws:
+                if "twelvedata" in url and hasattr(self, 'api_key') and self.api_key:
+                    # Use header authentication for TwelveData
+                    extra_headers["X-TD-APIKEY"] = self.api_key
+                    logger.info(f"Connecting to WebSocket: {url} (using X-TD-APIKEY header)")
+                else:
+                    logger.info(f"Connecting to WebSocket: {url}")
+                
+                async with websockets.connect(
+                    connect_url, 
+                    ping_interval=20, 
+                    ping_timeout=10,
+                    extra_headers=extra_headers
+                ) as ws:
                     self.ws = ws
                     self.connection_time = datetime.now()
                     self.current_reconnect_delay = self.reconnect_delay
