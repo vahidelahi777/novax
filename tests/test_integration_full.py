@@ -19,6 +19,7 @@ async def test_full_integration_flow():
     # Mock Market Data Manager
     mock_market_data = AsyncMock(spec=HybridMarketDataManager)
     mock_market_data.cache = mock_cache
+    mock_market_data.rest_fetcher = MagicMock() # Mock rest_fetcher
     
     # Mock Signal Generator
     mock_signal_generator = MagicMock()
