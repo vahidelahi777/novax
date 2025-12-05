@@ -129,7 +129,7 @@ class TradingBot:
         )
 
         # Setup Strategy Manager
-        self.strategy_manager = StrategyManager(config=self.api_config)
+        self.strategy_manager = StrategyManager(config=self.config)
 
         # Setup Signal Generator
         self.signal_generator = SignalGenerator(strategy_manager=self.strategy_manager)
