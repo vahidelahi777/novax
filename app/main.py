@@ -13,7 +13,7 @@ import pandas as pd
 
 from app.signal_logger import SignalLogger
 from app.cache import MarketDataCache
-from app.config import APIConfig, RedisConfig, TelegramConfig, SignalLoggerConfig, PostgresConfig
+from app.config import APIConfig, RedisConfig, TelegramConfig, SignalLoggerConfig, PostgresConfig, load_config
 from app.market_data import MarketDataFetcher
 from app.signal_generator import SignalGenerator
 from app.telegram_notifier import TelegramNotifier
@@ -75,6 +75,9 @@ class TradingBot:
 
     def __init__(self, symbols, interval="5min"):
         try:
+            # Load main configuration
+            self.config = load_config()
+            
             self.telegram_config = TelegramConfig.from_env()
             self.api_config = APIConfig.from_env()
             self.redis_config = RedisConfig.from_env()
