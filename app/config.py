@@ -4,12 +4,28 @@ Loads and validates environment variables for the Novax trading bot
 """
 
 import os
+import yaml
+from dotenv import load_dotenv
 from dataclasses import dataclass
 from typing import Optional
-from dotenv import load_dotenv
 
 # Load environment variables from .env file
 load_dotenv()
+
+def load_config(file_path='config.yml'):
+    """Loads the YAML configuration file."""
+    try:
+        with open(file_path, 'r') as f:
+            return yaml.safe_load(f)
+    except FileNotFoundError:
+        # In a Docker environment, the path might be different.
+        # Adjust the path as needed or handle the error appropriately.
+        # For now, we'll return an empty dict if not found.
+        print(f"Warning: {file_path} not found. Using default empty config.")
+        return {}
+    except Exception as e:
+        print(f"Error loading {file_path}: {e}")
+        return {}
 
 
 @dataclass

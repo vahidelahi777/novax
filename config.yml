@@ -1,0 +1,33 @@
+# Configuration for trading strategies
+
+strategies:
+  SMC:
+    # Smart Money Concepts
+    atr_period: 14
+    atr_multiplier: 2.0
+    ema_trend: 200
+    ema_buffer: 0.001 # 0.1% buffer
+
+  MeanReversion:
+    # Mean Reversion
+    rsi_period: 14
+    rsi_oversold: 30
+    rsi_overbought: 70
+    bb_period: 20
+    bb_std_dev: 2.0
+    ema_trend: 200 # Optional: for trend filtering
+
+  AsianRangeBreakout:
+    # Asian Session Range Breakout
+    asian_session_start: "00:00"
+    asian_session_end: "08:00"
+    breakout_window_start: "08:00"
+    breakout_window_end: "10:00"
+    atr_period: 14
+    atr_multiplier: 1.5
+
+  SupplyDemand:
+    # Supply and Demand Scalping
+    ema_trend: 200
+    swing_period: 5
+    ema_buffer: 0.001
