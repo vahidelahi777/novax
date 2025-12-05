@@ -43,6 +43,15 @@ class SignalLogger:
     def _init_db(self):
         with sqlite3.connect(self.db_path) as conn:
             c = conn.cursor()
+            # Check if strategy column exists, if not add it (migration)
+            try:
+                c.execute("SELECT strategy FROM signals LIMIT 1")
+            except sqlite3.OperationalError:
+                try:
+                    c.execute("ALTER TABLE signals ADD COLUMN strategy TEXT")
+                except sqlite3.OperationalError:
+                    pass # Table might not exist yet
+
             c.execute(
                 """
                 CREATE TABLE IF NOT EXISTS signals (
@@ -61,7 +70,8 @@ class SignalLogger:
                     close_price REAL,
                     duration INTEGER,
                     reason TEXT,
-                    signal_id TEXT
+                    signal_id TEXT,
+                    strategy TEXT
                 )
             """
             )
@@ -277,20 +287,27 @@ class SignalLogger:
                 except Exception:
                     events = s.get("events") or []
                 last_event = events[-1] if events else (s.get("events") or [])[-1] if s.get("events") else None
+                
+                # Map new keys to old schema
+                entry_time = s.get("timestamp") or s.get("entry_time")
+                entry_price = s.get("price") or s.get("entry_price")
+                signal_type = s.get("type") or s.get("signal_type")
+                target1 = s.get("take_profit") or s.get("target1")
+                
                 c.execute(
                     """
                     INSERT INTO signals (
-                        symbol, entry_time, entry_price, stop_loss, target1, target2, signal_type, confidence, message_id, outcome, close_time, close_price, duration, reason, signal_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        symbol, entry_time, entry_price, stop_loss, target1, target2, signal_type, confidence, message_id, outcome, close_time, close_price, duration, reason, signal_id, strategy
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         s.get("symbol"),
-                        s.get("entry_time"),
-                        s.get("entry_price"),
+                        entry_time,
+                        entry_price,
                         s.get("stop_loss"),
-                        s.get("target1"),
+                        target1,
                         s.get("target2"),
-                        s.get("signal_type"),
+                        signal_type,
                         s.get("confidence"),
                         s.get("message_id"),
                         s.get("outcome"),
@@ -299,6 +316,7 @@ class SignalLogger:
                         last_event.get("duration") if last_event else None,
                         last_event.get("reason") if last_event else None,
                         s.get("signal_id"),
+                        s.get("strategy"),
                     ),
                 )
                 # insert events history

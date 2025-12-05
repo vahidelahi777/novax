@@ -38,6 +38,10 @@ class MarketDataCache:
             self.enabled = False
             self._client = None
 
+    @property
+    def redis(self):
+        return self._client
+
     def ping(self) -> bool:
         if not self.enabled or self._client is None:
             return False

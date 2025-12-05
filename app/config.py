@@ -194,6 +194,38 @@ class SignalConfig:
 
 
 @dataclass
+class StrategyConfig:
+    """Strategy configuration"""
+
+    strategies: dict
+
+    @classmethod
+    def from_env(cls) -> "StrategyConfig":
+        """Load strategy configuration from environment or defaults"""
+        # Default configuration for strategies
+        default_strategies = {
+            "ema_trend": {
+                "enabled": True,
+                "ema_fast": 9,
+                "ema_slow": 21,
+                "ema_trend": 200,
+            },
+            "smc": {"enabled": True, "swing_lookback": 5},
+            "mean_reversion": {
+                "enabled": True,
+                "rsi_period": 14,
+                "bb_length": 20,
+                "bb_std": 2.0,
+                "rsi_overbought": 70,
+                "rsi_oversold": 30,
+            },
+            "asian_range": {"enabled": True},
+            "supply_demand": {"enabled": True, "lookback": 50},
+        }
+        return cls(strategies=default_strategies)
+
+
+@dataclass
 class AppConfig:
     """Main application configuration"""
 
@@ -228,6 +260,7 @@ class Config:
         self.signals = SignalConfig.from_env()
         self.signal_logger = SignalLoggerConfig.from_env()
         self.postgres = PostgresConfig.from_env()
+        self.strategies = StrategyConfig.from_env()
 
     def validate(self) -> bool:
         """

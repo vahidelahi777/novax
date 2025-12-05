@@ -15,12 +15,21 @@ class OutcomeMonitor:
     """
 
     def __init__(
-        self, signal_logger: SignalLogger, api_key: str, database: DatabaseManager = None, lookahead_minutes: int = 60
+        self, 
+        signal_logger: SignalLogger, 
+        api_key: str, 
+        database: DatabaseManager = None, 
+        lookahead_minutes: int = 60,
+        market_data_provider = None
     ):
         self.signal_logger = signal_logger
-        self.market_data = MarketDataFetcher(api_key)
         self.database = database
         self.lookahead_minutes = lookahead_minutes
+        
+        if market_data_provider:
+            self.market_data = market_data_provider
+        else:
+            self.market_data = MarketDataFetcher(api_key)
 
     def check_outcomes(self):
         """Legacy synchronous checker used by daily jobs."""

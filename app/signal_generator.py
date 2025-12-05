@@ -1,52 +1,61 @@
 """
 PRO Signal Generator
-Strategy: EMA50 + Liquidity Sweep + EMA Pullback + BOS + SSL + Volume/POC
-Compatible with:
-- main.py (Telegram + logger)
-- signal_logger (target1/target2/stop_loss)
-- outcome_monitor / journal_reporter / winrate_calculator
+Refactored to use StrategyManager for multi-strategy execution.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Dict, Optional, Tuple, Literal, List
+from typing import Dict, Optional, List
 
 import pandas as pd
 
-from app.indicators import TechnicalIndicators, SentimentAnalyzer
+from app.strategies.strategy_manager import StrategyManager
+from app.config import StrategyConfig
 
 logger = logging.getLogger(__name__)
 
-SignalSide = Literal["LONG", "SHORT", None]
-
-
-# ─────────────────────────── Config ─────────────────────────── #
-
-
-@dataclass
-class RiskConfig:
-    atr_sl_multiplier: float = 1.5  # چند برابر ATR برای SL پشت سویینگ نقدینگی
-    atr_tp1_multiplier: float = 2.0  # چند برابر ATR برای TP1
-    atr_tp2_multiplier: float = 3.0  # چند برابر ATR برای TP2
-    min_rr: float = 1.0  # حداقل ریسک به ریوارد (کاهش یافته برای تولید سیگنال بیشتر)
-    min_bars: int = 50  # حداقل کندل برای تحلیل (کاهش یافته)
-    ema_pullback_atr_factor: float = 2.0  # فاصله قابل قبول قیمت تا EMA50 (افزایش یافته)
-    liquidity_lookback: int = 50  # تعداد کندل برای شناسایی سویینگ نقدینگی
-    bos_lookback: int = 10  # تعداد کندل قبل از rejection برای BOS
-    ssl_period: int = 10  # پریود SSL
-    use_percent_targets: bool = False  # اگر True باشد از درصد استفاده می‌کند نه ATR
-    tp1_percent: float = 1.5  # در حالت درصدی
-    tp2_percent: float = 2.5  # در حالت درصدی
-
-
 class SignalGenerator:
     """
-    PRO Signal Generator:
-    EMA50 trend + liquidity sweep + EMA pullback + BOS + SSL flip + Volume/POC
+    Orchestrates the execution of multiple trading strategies via StrategyManager.
     """
+
+    def __init__(self):
+        """
+        Initializes the SignalGenerator with StrategyManager.
+        """
+        # Load strategy configuration
+        self.config = StrategyConfig.from_env().strategies
+        self.strategy_manager = StrategyManager({'strategies': self.config})
+        logger.info("SignalGenerator initialized with StrategyManager")
+
+    def analyze_symbol(self, data: pd.DataFrame, symbol: str) -> List[Dict]:
+        """
+        Analyzes the given market data using all enabled strategies.
+
+        :param data: DataFrame containing OHLCV data.
+        :param symbol: The trading pair symbol (e.g., 'XAU/USD').
+        :return: A list of signal dictionaries.
+        """
+        if data is None or data.empty:
+            logger.warning(f"No data provided for analysis of {symbol}")
+            return []
+
+        try:
+            # Delegate analysis to StrategyManager
+            signals = self.strategy_manager.analyze_all(data, symbol)
+            
+            if signals:
+                logger.info(f"Generated {len(signals)} signals for {symbol}")
+                for signal in signals:
+                    logger.info(f"Signal: {signal['type']} | Strategy: {signal['strategy']} | Price: {signal['price']}")
+            
+            return signals
+
+        except Exception as e:
+            logger.error(f"Error during analysis of {symbol}: {e}", exc_info=True)
+            return []
+
 
     def __init__(self, risk_config: Optional[RiskConfig] = None) -> None:
         self.indicators = TechnicalIndicators()

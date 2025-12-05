@@ -43,11 +43,13 @@ class HybridMarketDataManager:
         use_websocket: bool = True,
         provider: str = "twelvedata",  # "twelvedata" or "binance"
         interval: str = "5min",
+        on_new_candle=None,  # Callback for when a new candle is ready
     ):
         self.api_key = api_key
         self.use_websocket = use_websocket
         self.provider = provider
         self.interval = interval
+        self.on_new_candle_callback = on_new_candle
         
         # Convert interval to seconds for aggregator
         self.interval_seconds = self._interval_to_seconds(interval)
@@ -172,6 +174,13 @@ class HybridMarketDataManager:
             
             logger.debug(f"✅ Received WS candle: {symbol} @ {candle.get('timestamp')}")
             
+            # Trigger external callback
+            if self.on_new_candle_callback:
+                if asyncio.iscoroutinefunction(self.on_new_candle_callback):
+                    await self.on_new_candle_callback(symbol, candle)
+                else:
+                    self.on_new_candle_callback(symbol, candle)
+            
         except Exception as e:
             logger.error(f"Error processing WS candle: {e}")
     
@@ -188,6 +197,13 @@ class HybridMarketDataManager:
                 asyncio.create_task(self._save_candle_to_db(symbol, candle))
             
             logger.info(f"✅ Candle completed: {symbol} @ {candle.get('timestamp')}")
+            
+            # Trigger external callback
+            if self.on_new_candle_callback:
+                if asyncio.iscoroutinefunction(self.on_new_candle_callback):
+                    await self.on_new_candle_callback(symbol, candle)
+                else:
+                    self.on_new_candle_callback(symbol, candle)
             
         except Exception as e:
             logger.error(f"Error in candle complete callback: {e}")

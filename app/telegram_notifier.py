@@ -62,11 +62,22 @@ class TelegramNotifier:
             logger.error(f"Error sending message: {e}", exc_info=True)
             return None
 
-    async def send_signal(self, signal_message: str) -> bool:
+    async def send_signal(self, signal: dict) -> bool:
         """
         Send trading signal to Telegram (main signals channel)
         """
-        return await self.send_message(signal_message)
+        emoji = "🟢" if signal['type'] == 'BUY' else "🔴"
+        message = (
+            f"{emoji} **{signal['type']} SIGNAL**\n"
+            f"Symbol: `{signal['symbol']}`\n"
+            f"Strategy: `{signal['strategy']}`\n"
+            f"Price: `{signal['price']:.2f}`\n"
+            f"SL: `{signal['stop_loss']:.2f}`\n"
+            f"TP: `{signal['take_profit']:.2f}`\n"
+            f"Reason: {signal['reason']}\n"
+            f"Time: `{asyncio.get_event_loop().time()}`"
+        )
+        return await self.send_message(message)
 
     async def send_alert(self, alert_message: str) -> bool:
         """
