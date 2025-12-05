@@ -61,6 +61,9 @@ class StrategyManager:
         # Prepare a copy of the DataFrame for analysis
         df = data.copy()
         if 'timestamp' not in df.columns:
+            df.reset_index(inplace=True)
+
+        if 'timestamp' not in df.columns:
             logger.error("StrategyManager requires a 'timestamp' column in the data.")
             return []
         
