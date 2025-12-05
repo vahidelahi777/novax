@@ -31,10 +31,10 @@ class RiskConfig:
     atr_sl_multiplier: float = 1.5  # چند برابر ATR برای SL پشت سویینگ نقدینگی
     atr_tp1_multiplier: float = 2.0  # چند برابر ATR برای TP1
     atr_tp2_multiplier: float = 3.0  # چند برابر ATR برای TP2
-    min_rr: float = 1.2  # حداقل ریسک به ریوارد قابل قبول (relaxed for testing)
-    min_bars: int = 80  # حداقل کندل برای تحلیل
-    ema_pullback_atr_factor: float = 1.1  # فاصله قابل قبول قیمت تا EMA50 بر اساس ATR (further relaxed for signal generation)
-    liquidity_lookback: int = 50  # تعداد کندل برای شخیص سویینگ نقدینگی (increased)
+    min_rr: float = 1.0  # حداقل ریسک به ریوارد (کاهش یافته برای تولید سیگنال بیشتر)
+    min_bars: int = 50  # حداقل کندل برای تحلیل (کاهش یافته)
+    ema_pullback_atr_factor: float = 2.0  # فاصله قابل قبول قیمت تا EMA50 (افزایش یافته)
+    liquidity_lookback: int = 50  # تعداد کندل برای شناسایی سویینگ نقدینگی
     bos_lookback: int = 10  # تعداد کندل قبل از rejection برای BOS
     ssl_period: int = 10  # پریود SSL
     use_percent_targets: bool = False  # اگر True باشد از درصد استفاده می‌کند نه ATR
@@ -439,8 +439,9 @@ class SignalGenerator:
 
         if trend == "LONG" and swing_lows:
             last_i, last_low = swing_lows[-1]
-            # Relaxed condition for testing: just need to approach the swing low
-            swept = current_low <= last_low * 1.001  # Allow 0.1% above swing low
+            # Relaxed: allow touching or approaching the swing low within 0.3%
+            swept = current_low <= last_low * 1.003
+            logger.info(f"LONG liquidity sweep: current_low={current_low:.2f}, swing_low={last_low:.2f}, swept={swept}")
             return {
                 "sweep": bool(swept),
                 "level": float(last_low),
@@ -450,8 +451,9 @@ class SignalGenerator:
 
         if trend == "SHORT" and swing_highs:
             last_i, last_high = swing_highs[-1]
-            # Relaxed condition for testing: just need to approach the swing high
-            swept = current_high >= last_high * 0.999  # Allow 0.1% below swing high
+            # Relaxed: allow touching or approaching the swing high within 0.3%
+            swept = current_high >= last_high * 0.997
+            logger.info(f"SHORT liquidity sweep: current_high={current_high:.2f}, swing_high={last_high:.2f}, swept={swept}")
             return {
                 "sweep": bool(swept),
                 "level": float(last_high),
@@ -492,25 +494,36 @@ class SignalGenerator:
         # Re-enable rejection checks depending on environment toggle. This helps stepwise debugging.
         if self.check_rejection:
             if trend == "LONG":
-                valid = self._is_bullish_rejection(df)
-                logger.info(f"Bullish rejection check: {valid}")
-            else:
+                # برای LONG باید bearish rejection داشته باشیم (قیمت از بالا برگشته)
                 valid = self._is_bearish_rejection(df)
-                logger.info(f"Bearish rejection check: {valid}")
+                logger.info(f"LONG setup needs bearish rejection at EMA: {valid}")
+            else:
+                # برای SHORT باید bullish rejection داشته باشیم (قیمت از پایین برگشته)
+                valid = self._is_bullish_rejection(df)
+                logger.info(f"SHORT setup needs bullish rejection at EMA: {valid}")
         else:
             valid = True
             logger.info("Rejection check disabled via NOVAX_CHECK_REJECTION")
 
         return {
-            "valid": True,
-            "rejection_idx": df.index[-1],
+            "valid": valid,  # FIX: باید valid واقعی برگردد نه همیشه True
+            "rejection_idx": df.index[-1] if valid else None,
         }
 
     @staticmethod
     def _is_bullish_rejection(df: pd.DataFrame) -> bool:
+        """
+        Bullish rejection detector for LONG signals (price rejecting from support/EMA).
+        این تابع برای تشخیص rejection از پایین به بالا است (برای SHORT setup).
+        پترن‌های bullish:
+        1. کندل سبز (close > open)
+        2. Hammer pattern (سایه بلند پایین)
+        3. Bullish engulfing
+        4. Doji با بسته شدن بالاتر
+        """
         if len(df) < 2:
             return False
-        # Multi-condition bearish rejection detector
+
         c2 = float(df["close"].iloc[-1])
         o2 = float(df["open"].iloc[-1])
         h2 = float(df["high"].iloc[-1])
@@ -526,44 +539,43 @@ class SignalGenerator:
         body = abs(c2 - o2)
         total_range = max(h2 - l2, 1e-9)
         prev_body = abs(c1 - o1)
-        prev_range = max(h1 - l1, 1e-9)
 
-        # Volume-based thresholds (relaxed to account for dummy volumes)
+        # Volume confirmation (relaxed)
         vol_ok = (vol1 > 0 and vol2 >= 0.8 * vol1) or vol1 == 0
 
         logger.info(
-            f"Bearish rejection debug: prev_o={o1}, prev_c={c1}, o={o2}, c={c2}, h={h2}, l={l2}, vol1={vol1}, vol2={vol2}, vol_ok={vol_ok}"
+            f"Bullish rejection debug: prev_o={o1:.2f}, prev_c={c1:.2f}, o={o2:.2f}, c={c2:.2f}, h={h2:.2f}, l={l2:.2f}"
         )
 
-        # 1) Simple red candle -> immediate rejection
-        if c2 < o2 and vol_ok:
-            logger.info("Bearish rejection matched: simple red candle")
+        # 1) Simple green candle (bullish close)
+        if c2 > o2 and vol_ok:
+            logger.info("✓ Bullish rejection: simple green candle")
             return True
 
-        # 2) Weak engulfing: previous candle bullish and current candle closes at or below previous open
-        if c1 > o1 and c2 <= o1 and vol_ok:
-            logger.info("Bearish rejection matched: weak engulf / close <= prev open")
+        # 2) Bullish engulfing or close above previous high
+        if c1 < o1 and c2 >= o1 and vol_ok:
+            logger.info("✓ Bullish rejection: bullish engulfing / close above prev open")
             return True
 
-        # 3) Shooting star style (large upper shadow + small body + close lower) with volume preservation
-        upper_shadow = h2 - max(c2, o2)
-        if body < 0.2 * total_range and upper_shadow > 1.5 * body and c2 <= o2 and vol_ok:
-            logger.info("Bearish rejection matched: shooting-star like upper shadow")
+        # 3) Hammer pattern (long lower shadow)
+        lower_shadow = min(c2, o2) - l2
+        if body < 0.2 * total_range and lower_shadow > 1.5 * body and c2 >= o2 and vol_ok:
+            logger.info("✓ Bullish rejection: hammer-like lower shadow")
             return True
 
-        # 4) Relaxed doji-ish rejection (small body but slightly bearish)
-        if body < 0.15 * total_range and c2 <= o2 and vol_ok:
-            logger.info("Bearish rejection matched: relaxed doji-ish body")
+        # 4) Small body but bullish close (doji-ish)
+        if body < 0.15 * total_range and c2 >= o2 and vol_ok:
+            logger.info("✓ Bullish rejection: small body but bullish close")
             return True
 
-        # 5) Two-candle bearish confirmation: previous big wick up and current red confirming
-        prev_upper_wick = h1 - max(c1, o1)
-        if prev_upper_wick > 2 * prev_body and c2 < o1 and vol_ok:
-            logger.info("Bearish rejection matched: prev wick up + current close below prev open")
+        # 5) Two-candle bullish confirmation
+        prev_lower_wick = min(c1, o1) - l1
+        prev_body_ratio = prev_body / max(h1 - l1, 1e-9)
+        if prev_lower_wick > 2 * prev_body and c2 > o1 and vol_ok:
+            logger.info("✓ Bullish rejection: prev lower wick + current close above prev open")
             return True
 
-        # If none matched, no rejection
-        logger.info("Bullish rejection: no pattern matched")
+        logger.info("✗ Bullish rejection: no pattern matched")
         return False
 
     @staticmethod
@@ -837,11 +849,19 @@ class SignalGenerator:
         if not confidence:
             return "LOW"
         normalized = confidence.strip().upper()
-        mapping = {"MODERATE": "MEDIUM"}
+        # Map some verbose or alternate labels into the expected set
+        mapping = {
+            "MODERATE": "MEDIUM",
+            # SentimentAnalyzer may return VERY_HIGH — treat it as HIGH for downstream checks
+            "VERY_HIGH": "HIGH",
+        }
         normalized = mapping.get(normalized, normalized)
-        if normalized not in {"LOW", "MEDIUM", "HIGH"}:
-            return "LOW"
-        return normalized
+
+        # Only allow the canonical labels used by should_send_signal
+        if normalized in {"LOW", "MEDIUM", "HIGH"}:
+            return normalized
+        # Fallback to LOW for any unknown/unsupported label
+        return "LOW"
 
     # ─────────────────────────── Final Signal Builder ─────────────────────────── #
 

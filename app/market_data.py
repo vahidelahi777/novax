@@ -78,12 +78,25 @@ class MarketDataFetcher:
             # Try live market data if an API key is configured and requests is available
             live_df = self._fetch_live(symbol, interval, outputsize)
             if live_df is not None and not live_df.empty:
-                # Cache live data for reuse
+                # Cache live data for reuse with appropriate TTL based on interval
                 if self.cache is not None and getattr(self.cache, "enabled", False):
                     try:
                         key = f"md:{symbol}:{interval}:{outputsize}"
-                        self.cache.set(key, live_df.to_json(date_format="iso"))
-                    except Exception:
+                        # ✅ Set cache TTL based on interval to avoid stale data
+                        ttl_map = {
+                            "1min": 60,      # 1 minute
+                            "5min": 300,     # 5 minutes
+                            "15min": 900,    # 15 minutes
+                            "30min": 1800,   # 30 minutes
+                            "1h": 3600,      # 1 hour
+                            "4h": 14400,     # 4 hours
+                            "1d": 86400,     # 1 day
+                        }
+                        ttl = ttl_map.get(interval, 300)  # Default 5 minutes
+                        self.cache.set(key, live_df.to_json(date_format="iso"), ex=ttl)
+                        logger.debug(f"Cached market data for {symbol} with TTL={ttl}s")
+                    except Exception as e:
+                        logger.debug(f"Cache set failed: {e}")
                         pass
                 return live_df
 
@@ -166,6 +179,15 @@ class MarketDataFetcher:
             for col in ["open", "high", "low", "close", "volume"]:
                 if col in df.columns:
                     df[col] = pd.to_numeric(df[col], errors="coerce")
+            
+            # ✅ Data validation: remove invalid candles
+            df = df.dropna(subset=["open", "high", "low", "close"])
+            
+            # ✅ Validate OHLC relationships (High >= Low, etc.)
+            invalid_mask = (df["high"] < df["low"]) | (df["high"] < df["open"]) | (df["high"] < df["close"]) | (df["low"] > df["open"]) | (df["low"] > df["close"])
+            if invalid_mask.any():
+                logger.warning(f"Found {invalid_mask.sum()} invalid candles for {symbol}, removing them")
+                df = df[~invalid_mask]
 
             # Ensure volume column exists (add dummy volume if missing)
             if "volume" not in df.columns:

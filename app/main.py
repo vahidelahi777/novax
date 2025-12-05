@@ -195,7 +195,9 @@ class TradingBot:
                 # Incremental fetch: only new candles
                 logger.info(f"Last market data for {symbol} {self.interval}: {last_ts}, fetching new candles...")
                 # TwelveData API does not support start_date, so fetch small batch and filter
-                df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=5)
+                # ✅ FIX: Fetch more candles to ensure we don't miss any (especially on longer intervals)
+                fetch_size = 20 if self.interval in ["1min", "5min"] else 50
+                df = self.market_data.get_time_series(symbol, interval=self.interval, outputsize=fetch_size)
                 if df is not None and len(df):
                     # Ensure index is timezone-aware (UTC)
                     try:
@@ -232,8 +234,10 @@ class TradingBot:
                     logger.warning(f"Failed to save market data for {symbol}: {e}")
 
             # --- FIX: Combine new data with historical data for analysis ---
-            # Fetch historical data (e.g., last 100 bars) to meet analysis requirements
-            historical_df = self.database.get_last_n_market_data(symbol, self.interval, n=100)
+            # Fetch historical data (need enough bars for EMA50 + lookback)
+            # ✅ EMA50 needs 50 bars minimum, plus liquidity lookback (50), plus safety margin
+            required_bars = 150  # Safe minimum for all indicators
+            historical_df = self.database.get_last_n_market_data(symbol, self.interval, n=required_bars)
             
             if historical_df.empty:
                 logger.warning(f"Not enough historical data for {symbol} to perform analysis.")
