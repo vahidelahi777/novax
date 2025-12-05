@@ -64,23 +64,14 @@ class WebSocketManager:
         
         while self.running:
             try:
-                # Prepare headers for authentication
-                extra_headers = {}
+                # Append API key to URL for TwelveData authentication
                 connect_url = url
-                
                 if "twelvedata" in url and hasattr(self, 'api_key') and self.api_key:
-                    # Use header authentication for TwelveData
-                    extra_headers["X-TD-APIKEY"] = self.api_key
-                    logger.info(f"Connecting to WebSocket: {url} (using X-TD-APIKEY header)")
-                else:
-                    logger.info(f"Connecting to WebSocket: {url}")
+                    connect_url = f"{url}?apikey={self.api_key}"
                 
-                async with websockets.connect(
-                    connect_url, 
-                    ping_interval=20, 
-                    ping_timeout=10,
-                    extra_headers=extra_headers
-                ) as ws:
+                logger.info(f"Connecting to WebSocket: {url} (key hidden)")
+                
+                async with websockets.connect(connect_url, ping_interval=20, ping_timeout=10) as ws:
                     self.ws = ws
                     self.connection_time = datetime.now()
                     self.current_reconnect_delay = self.reconnect_delay
@@ -268,6 +259,28 @@ class TwelveDataWebSocket(WebSocketManager):
         except Exception as e:
             logger.error(f"Failed to subscribe: {e}")
     
+    async def _resubscribe(self):
+        """Resubscribe to all symbols using TwelveData's format."""
+        if not self.subscriptions:
+            return
+            
+        symbols_to_subscribe = [s for s, i in self.subscriptions]
+        # Assuming all subscriptions use the same interval, which is typical for this bot
+        interval = list(self.subscriptions)[0][1]
+
+        try:
+            msg = {
+                "action": "subscribe",
+                "params": {
+                    "symbols": ",".join(symbols_to_subscribe),
+                    "interval": interval,
+                }
+            }
+            await self.ws.send(json.dumps(msg))
+            logger.info(f"Resubscribed to {', '.join(symbols_to_subscribe)} {interval}")
+        except Exception as e:
+            logger.error(f"Failed to resubscribe: {e}")
+
     async def _handle_message(self, data: Dict[str, Any]):
         """Handle TwelveData specific messages."""
         # TwelveData sends: {"event": "price", "symbol": "XAU/USD", "price": 2050.25, ...}
