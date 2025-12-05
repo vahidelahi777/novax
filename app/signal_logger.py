@@ -98,34 +98,57 @@ class SignalLogger:
         """
         Store a signal in Redis and return a stable signal_id (UUID hex string).
         """
+        signal_id = str(uuid.uuid4().hex)
+        signal["signal_id"] = signal_id
+        
+        # Handle timestamp correctly for both live signals and backtested signals
+        entry_time = signal.get("timestamp", datetime.now())
+        if not isinstance(entry_time, str):
+            entry_time = entry_time.isoformat()
+
         try:
-            sid = uuid.uuid4().hex
-            signal_data = signal.copy()
-            signal_data["message_id"] = message_id
-            signal_data["outcome"] = None
-            signal_data["events"] = []  # history of events (SL/TP hits)
-            signal_data["signal_id"] = sid
-
-            key = f"signal:{sid}"
-            events_key = f"signal:events:{sid}"
-
-            # Use json_safe serializer to ensure numpy/pandas types don't break json.dumps
-            try:
-                payload = json.dumps(signal_data, default=json_safe)
-            except TypeError:
-                payload = json.dumps(signal_data, default=json_safe)
-
-            # Store summary and keep ordered list of signal ids.
-            # We don't create the events list here (RPUSH with no values errors);
-            # events list will be created on first event append in update_outcome.
-            pipe = self.redis.pipeline()
-            pipe.set(key, payload)
-            pipe.rpush(REDIS_LIST, sid)
-            pipe.execute()
-            return sid
+            # Add the final entry_time to the signal object for Redis
+            signal_to_log = signal.copy()
+            signal_to_log['entry_time'] = entry_time
+            
+            self.redis.set(f"signal:{signal_id}", json.dumps(json_safe(signal_to_log)))
+            self.redis.rpush(REDIS_LIST, signal_id)
+            logger.info(f"Logged signal {signal_id} to Redis.")
         except Exception as e:
-            logger.exception("Failed to log signal: %s", e)
+            logger.error(f"Failed to log signal to Redis: {e}")
             return None
+
+        with sqlite3.connect(self.db_path) as conn:
+            c = conn.cursor()
+            try:
+                c.execute(
+                    """
+                    INSERT INTO signals (
+                        symbol, entry_time, entry_price, stop_loss, target1, target2,
+                        signal_type, confidence, message_id, reason, signal_id, strategy
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        signal.get("symbol"),
+                        entry_time,  # Use the processed entry_time
+                        signal.get("price"),
+                        signal.get("stop_loss"),
+                        signal.get("take_profit"),
+                        signal.get("target2"),
+                        signal.get("type"),
+                        signal.get("confidence"),
+                        message_id,
+                        signal.get("reason"),
+                        signal_id,
+                        signal.get("strategy"),
+                    ),
+                )
+                conn.commit()
+                logger.info(f"Logged signal {signal_id} to SQLite.")
+            except Exception as e:
+                logger.error(f"Failed to log signal to SQLite: {e}")
+                # Still return signal_id as it's in Redis
+        return signal_id
 
     def get_signal(self, signal_id: str) -> Optional[Dict[str, Any]]:
         try:

@@ -87,6 +87,10 @@ class MarketDataFetcher:
                 return None
 
             df = pd.DataFrame(data["values"])
+
+            # Ensure 'volume' column exists, if not, create it with 0
+            if 'volume' not in df.columns:
+                df['volume'] = 0
             
             # Clean and Format Data
             df = df.rename(columns={
@@ -104,8 +108,8 @@ class MarketDataFetcher:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
             
             df["timestamp"] = pd.to_datetime(df["timestamp"])
-            df.set_index("timestamp", inplace=True)
-            df.sort_index(inplace=True)
+            # df.set_index("timestamp", inplace=True) # This was the problem
+            df.sort_values(by="timestamp", inplace=True)
             
             return df
 

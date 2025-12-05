@@ -6,66 +6,67 @@ class SMCStrategy(BaseStrategy):
     def __init__(self, config):
         super().__init__("Smart Money Concepts", config)
         self.swing_lookback = config.get('swing_lookback', 5)
+        self.ema_trend_len = config.get('ema_trend', 200)
 
     def analyze(self, data: pd.DataFrame, symbol: str):
-        if len(data) < 20:
+        if len(data) < self.ema_trend_len:
             return []
 
         df = data.copy()
         
-        # Identify Market Structure (Simplified)
-        # We look for Fair Value Gaps (FVG) and Order Blocks (OB)
-        
-        # 1. Identify FVG
-        # Bullish FVG: High[i-2] < Low[i]
-        # Bearish FVG: Low[i-2] > High[i]
-        
-        # We want to see if the CURRENT price is reacting to a PREVIOUS FVG
-        
-        # For a scalping bot, detecting a fresh FVG and entering on immediate retest is viable
-        
-        last_row = df.iloc[-1]
-        
+        # Define a buffer for the trend. Price can dip slightly below the EMA.
+        trend_buffer_multiplier = 0.001 # 0.1% buffer
+        df['ema_upper_buffer'] = df['ema_200'] * (1 + trend_buffer_multiplier)
+        df['ema_lower_buffer'] = df['ema_200'] * (1 - trend_buffer_multiplier)
+
         signals = []
-        
-        # Detect recent FVGs (last 10 candles)
-        for i in range(len(df) - 10, len(df) - 2):
-            # Bullish FVG
+
+        # Iterate through the dataset to find signals at each point
+        for i in range(10, len(df) - 2):
+            # Look for FVGs in the recent past relative to the current candle
+            # Bullish FVG: High[i-2] < Low[i]
             if df['high'].iloc[i-2] < df['low'].iloc[i]:
                 fvg_top = df['low'].iloc[i]
                 fvg_bottom = df['high'].iloc[i-2]
                 
-                # Check if current price is inside this FVG
-                if fvg_bottom <= last_row['low'] <= fvg_top:
-                    # Potential Buy if we see rejection
-                    if last_row['close'] > last_row['open']: # Green candle rejection
+                # Check if the *next* candle (i+1) mitigates this FVG
+                next_candle = df.iloc[i+1]
+                # Trend filter: Allow buys if price is not too far below the EMA
+                if fvg_bottom <= next_candle['low'] <= fvg_top and next_candle['close'] > df['ema_lower_buffer'].iloc[i+1]:
+                    # Confirmation: Rejection candle
+                    if next_candle['close'] > next_candle['open']:
                          signals.append({
                             'type': 'BUY',
                             'strategy': self.strategy_name,
                             'symbol': symbol,
-                            'price': last_row['close'],
-                            'stop_loss': fvg_bottom,
-                            'take_profit': last_row['close'] + (last_row['close'] - fvg_bottom) * 3, # 1:3 RR
-                            'reason': "Mitigation of Bullish FVG"
+                            'price': next_candle['close'],
+                            'timestamp': next_candle.name,
+                            'reason': "Mitigation of Bullish FVG with Trend"
                         })
                         
-            # Bearish FVG
+            # Bearish FVG: Low[i-2] > High[i]
             if df['low'].iloc[i-2] > df['high'].iloc[i]:
                 fvg_top = df['low'].iloc[i-2]
                 fvg_bottom = df['high'].iloc[i]
                 
-                # Check if current price is inside this FVG
-                if fvg_bottom <= last_row['high'] <= fvg_top:
-                    # Potential Sell if we see rejection
-                    if last_row['close'] < last_row['open']: # Red candle rejection
+                # Check if the *next* candle (i+1) mitigates this FVG
+                next_candle = df.iloc[i+1]
+                # Trend filter: Allow sells if price is not too far above the EMA
+                if fvg_bottom <= next_candle['high'] <= fvg_top and next_candle['close'] < df['ema_upper_buffer'].iloc[i+1]:
+                    # Confirmation: Rejection candle
+                    if next_candle['close'] < next_candle['open']:
                          signals.append({
                             'type': 'SELL',
                             'strategy': self.strategy_name,
                             'symbol': symbol,
-                            'price': last_row['close'],
-                            'stop_loss': fvg_top,
-                            'take_profit': last_row['close'] - (fvg_top - last_row['close']) * 3, # 1:3 RR
-                            'reason': "Mitigation of Bearish FVG"
+                            'price': next_candle['close'],
+                            'timestamp': next_candle.name,
+                            'reason': "Mitigation of Bearish FVG with Trend"
                         })
 
-        return signals
+        # Remove duplicates
+        if not signals:
+            return []
+        
+        unique_signals = pd.DataFrame(signals).drop_duplicates(subset=['timestamp']).to_dict('records')
+        return unique_signals

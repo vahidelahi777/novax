@@ -16,55 +16,56 @@ class AsianRangeBreakoutStrategy(BaseStrategy):
             return []
 
         df = data.copy()
-        # Ensure index is datetime
         if not isinstance(df.index, pd.DatetimeIndex):
             df.index = pd.to_datetime(df.index)
 
-        current_time = df.index[-1].time()
-        current_date = df.index[-1].date()
-        
-        # Only trade during the breakout window (e.g., London Open)
-        if not (self.trade_start_time <= current_time <= self.trade_end_time):
-            return []
-
-        # Get today's Asian Range data
-        # Filter data for today between start_time and end_time
-        todays_data = df[df.index.date == current_date]
-        asian_session = todays_data.between_time(self.start_time, self.end_time)
-        
-        if asian_session.empty:
-            return []
-            
-        asian_high = asian_session['high'].max()
-        asian_low = asian_session['low'].min()
-        range_height = asian_high - asian_low
-        
-        last_row = df.iloc[-1]
-        
         signals = []
         
-        # Breakout Buy
-        if last_row['close'] > asian_high:
-             signals.append({
-                'type': 'BUY',
-                'strategy': self.strategy_name,
-                'symbol': symbol,
-                'price': last_row['close'],
-                'stop_loss': asian_low, # Conservative SL
-                'take_profit': last_row['close'] + range_height, # 1:1 Measured Move
-                'reason': "Asian Range Breakout (Bullish)"
-            })
+        # Group data by date to process each day individually
+        for date, daily_data in df.groupby(df.index.date):
+            asian_session = daily_data.between_time(self.start_time, self.end_time)
+            if asian_session.empty:
+                continue
             
-        # Breakout Sell
-        elif last_row['close'] < asian_low:
-             signals.append({
-                'type': 'SELL',
-                'strategy': self.strategy_name,
-                'symbol': symbol,
-                'price': last_row['close'],
-                'stop_loss': asian_high, # Conservative SL
-                'take_profit': last_row['close'] - range_height, # 1:1 Measured Move
-                'reason': "Asian Range Breakout (Bearish)"
-            })
+            asian_high = asian_session['high'].max()
+            asian_low = asian_session['low'].min()
+            range_height = asian_high - asian_low
+
+            # Look for breakouts during the trade window for that day
+            trade_session = daily_data.between_time(self.trade_start_time, self.trade_end_time)
             
+            for i in range(1, len(trade_session)):
+                prev_candle = trade_session.iloc[i-1]
+                current_candle = trade_session.iloc[i]
+
+                # Bullish Breakout: Price was below and now is above Asian High
+                if prev_candle['close'] <= asian_high and current_candle['close'] > asian_high:
+                    signals.append({
+                        'type': 'BUY',
+                        'strategy': self.strategy_name,
+                        'symbol': symbol,
+                        'price': current_candle['close'],
+                        'timestamp': current_candle.name,
+                        'stop_loss': asian_low,
+                        'take_profit': current_candle['close'] + range_height,
+                        'reason': "Asian Range Breakout (Bullish)"
+                    })
+                    # Stop after first signal of the day to avoid multiple entries
+                    break 
+                
+                # Bearish Breakout: Price was above and now is below Asian Low
+                elif prev_candle['close'] >= asian_low and current_candle['close'] < asian_low:
+                    signals.append({
+                        'type': 'SELL',
+                        'strategy': self.strategy_name,
+                        'symbol': symbol,
+                        'price': current_candle['close'],
+                        'timestamp': current_candle.name,
+                        'stop_loss': asian_high,
+                        'take_profit': current_candle['close'] - range_height,
+                        'reason': "Asian Range Breakout (Bearish)"
+                    })
+                    # Stop after first signal of the day
+                    break
+                    
         return signals

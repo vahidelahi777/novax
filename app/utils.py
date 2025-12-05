@@ -65,3 +65,25 @@ def json_safe(obj: Any):
             return str(obj)
         except Exception:
             return None
+
+
+def calculate_pips(entry_price: float, exit_price: float, symbol: str) -> float:
+    """
+    Calculate the profit or loss in pips.
+
+    :param entry_price: The entry price of the trade.
+    :param exit_price: The exit price of the trade.
+    :param symbol: The trading symbol (e.g., 'XAU/USD', 'EUR/USD').
+    :return: The difference in pips.
+    """
+    if entry_price == 0:
+        return 0.0
+
+    pip_value = 0.01  # Standard for most pairs like EUR/USD
+    if "JPY" in symbol.upper():
+        pip_value = 0.001
+    elif "XAU" in symbol.upper() or "GOLD" in symbol.upper():
+        pip_value = 0.1  # For Gold, 1 pip is often considered $0.10 move
+
+    pips = (exit_price - entry_price) / pip_value
+    return pips

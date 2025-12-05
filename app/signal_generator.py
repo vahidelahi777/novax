@@ -17,42 +17,36 @@ logger = logging.getLogger(__name__)
 
 class SignalGenerator:
     """
-    Orchestrates the execution of multiple trading strategies via StrategyManager.
+    Generates trading signals based on a set of strategies.
     """
+    def __init__(self, strategy_manager: 'StrategyManager'):
+        self.strategy_manager = strategy_manager
+        logger.info("SignalGenerator initialized with provided StrategyManager")
 
-    def __init__(self):
+    def analyze_symbol(self, data: pd.DataFrame, symbol: str) -> list:
         """
-        Initializes the SignalGenerator with StrategyManager.
+        Analyzes a symbol's data using all loaded strategies.
+        This function is designed for batch analysis (backtesting) and passes
+        the raw DataFrame directly to the strategy manager.
         """
-        # Load strategy configuration
-        self.config = StrategyConfig.from_env().strategies
-        self.strategy_manager = StrategyManager({'strategies': self.config})
-        logger.info("SignalGenerator initialized with StrategyManager")
-
-    def analyze_symbol(self, data: pd.DataFrame, symbol: str) -> List[Dict]:
-        """
-        Analyzes the given market data using all enabled strategies.
-
-        :param data: DataFrame containing OHLCV data.
-        :param symbol: The trading pair symbol (e.g., 'XAU/USD').
-        :return: A list of signal dictionaries.
-        """
-        if data is None or data.empty:
-            logger.warning(f"No data provided for analysis of {symbol}")
+        if data.empty:
+            logger.warning("Received empty DataFrame for analysis.")
             return []
 
-        try:
-            # Delegate analysis to StrategyManager
-            signals = self.strategy_manager.analyze_all(data, symbol)
+        # The strategy manager is now responsible for all data prep.
+        all_signals = self.strategy_manager.analyze(data, symbol)
+        
+        # Log signals
+        for signal in all_signals:
+            logger.info(
+                f"Signal: {signal.get('type')} | Strategy: {signal.get('strategy')} | Price: {signal.get('price')}"
+            )
             
-            if signals:
-                logger.info(f"Generated {len(signals)} signals for {symbol}")
-                for signal in signals:
-                    logger.info(f"Signal: {signal['type']} | Strategy: {signal['strategy']} | Price: {signal['price']}")
-            
-            return signals
+        return all_signals
 
-        except Exception as e:
-            logger.error(f"Error during analysis of {symbol}: {e}", exc_info=True)
-            return []
+    async def process_symbol_data(self, symbol: str):
+        """
+        Processes data for a symbol.
+        """
+        pass
 

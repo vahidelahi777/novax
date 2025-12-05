@@ -51,10 +51,17 @@ class APIConfig:
     @classmethod
     def from_env(cls) -> "APIConfig":
         """Load API configuration from environment variables"""
+        binance_api_key = os.getenv("BINANCE_API_KEY", "")
+        binance_api_secret = os.getenv("BINANCE_API_SECRET", "")
+        twelve_data_api_key = os.getenv("TWELVE_DATA_API_KEY", "")
+
+        if not twelve_data_api_key:  # For now, only Twelve Data is critical
+            raise ValueError("TWELVE_DATA_API_KEY must be set")
+
         return cls(
-            binance_api_key=os.getenv("BINANCE_API_KEY", ""),
-            binance_api_secret=os.getenv("BINANCE_API_SECRET", ""),
-            twelve_data_api_key=os.getenv("TWELVE_DATA_API_KEY", ""),
+            binance_api_key=binance_api_key,
+            binance_api_secret=binance_api_secret,
+            twelve_data_api_key=twelve_data_api_key,
         )
 
 

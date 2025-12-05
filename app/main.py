@@ -22,6 +22,8 @@ from app.market_hours import MarketHours
 from app.scheduler import AsyncDailyScheduler
 from app.database import DatabaseManager
 from app.hybrid_market_data import HybridMarketDataManager
+from app.strategy_manager import StrategyManager
+from app.strategies.strategy_manager import StrategyManager
 
 # Configure logging
 logging.basicConfig(
@@ -111,9 +113,6 @@ class TradingBot:
             on_new_candle=self.on_new_candle # Callback for event-driven analysis
         )
 
-        # Signal generator (your PRO version)
-        self.signal_generator = SignalGenerator()
-
         # Telegram notifier (supports separate startup channel)
         self.telegram = TelegramNotifier(
             self.telegram_config.bot_token,
@@ -128,6 +127,12 @@ class TradingBot:
             redis_db=self.redis_config.db,
             outcome_policy=self.signal_logger_config.outcome_policy,
         )
+
+        # Setup Strategy Manager
+        self.strategy_manager = StrategyManager(config=self.api_config)
+
+        # Setup Signal Generator
+        self.signal_generator = SignalGenerator(strategy_manager=self.strategy_manager)
 
         self.symbols = symbols
         self.interval = interval
