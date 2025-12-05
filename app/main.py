@@ -22,7 +22,7 @@ from app.market_hours import MarketHours
 from app.scheduler import AsyncDailyScheduler
 from app.database import DatabaseManager
 from app.hybrid_market_data import HybridMarketDataManager
-from app.strategy_manager import StrategyManager
+from app.strategies.strategy_manager import StrategyManager
 from app.strategies.strategy_manager import StrategyManager
 
 # Configure logging
