@@ -1,0 +1,134 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: novax_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: novax
+      POSTGRES_USER: novax
+      POSTGRES_PASSWORD: novax_secure_pass_2024
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-novax}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - novax_network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: novax_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redis123}
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - novax_network
+
+  # Novax Trading System
+  novax:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: novax_trading
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # Database (both naming conventions)
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: novax
+      DB_USER: novax
+      DB_PASSWORD: novax_secure_pass_2024
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: novax
+      DATABASE_USER: novax
+      DATABASE_PASSWORD: novax_secure_pass_2024
+      
+      # Redis (both naming conventions)
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis123}
+      
+      # Market Data API
+      TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:-d44b267100834b42b5e9f55ed7e70fd3}
+      
+      # Telegram
+      TELEGRAM_BOT_TOKEN: "8248150554:AAEzQbzlX1aTqDhfzknTU_pfaTuE7uWVm74"
+      TELEGRAM_CHAT_ID: "-1003467751115"
+      TELEGRAM_ENABLED: "true"
+      
+      # Trading Configuration
+      SYMBOLS: ${SYMBOLS:-EURUSD,GBPUSD,USDJPY}
+      MODE: ${MODE:-paper}  # paper or live
+      MAX_RISK_PER_TRADE: ${MAX_RISK_PER_TRADE:-1.0}
+      MAX_DAILY_RISK: ${MAX_DAILY_RISK:-3.0}
+      
+      # System
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TIMEZONE: ${TIMEZONE:-UTC}
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    ports:
+      - "8000:8000"  # For monitoring API (if implemented)
+    networks:
+      - novax_network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Monitoring Dashboard (Optional)
+  monitor:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: novax_monitor
+    restart: unless-stopped
+    depends_on:
+      - novax
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${POSTGRES_DB:-novax}
+      DATABASE_USER: ${POSTGRES_USER:-novax}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-novax123}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis123}
+    command: ["python", "-m", "novax.monitoring.dashboard"]
+    networks:
+      - novax_network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  novax_network:
+    driver: bridge
