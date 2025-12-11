@@ -254,12 +254,11 @@ class TelegramNotifier:
         message = f"""
 🚨 <b>SYSTEM ERROR</b>
 
-<b>Component:</b> {component}
-<b>Error:</b> {error_message}
+<b>{error_message}</b>
 """
         
         if details:
-            message += f"\n<b>Details:</b>\n<code>{details}</code>"
+            message += f"\n{details}"
         
         return self._send_message(message, disable_notification=False)
     
