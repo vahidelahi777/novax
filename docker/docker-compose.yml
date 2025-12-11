@@ -77,6 +77,7 @@ services:
       # Telegram
       TELEGRAM_BOT_TOKEN: "8248150554:AAEzQbzlX1aTqDhfzknTU_pfaTuE7uWVm74"
       TELEGRAM_CHAT_ID: "-1003467751115"
+      TELEGRAM_STARTUP_CHAT_ID: "-1003303161760"
       TELEGRAM_ENABLED: "true"
       
       # Trading Configuration

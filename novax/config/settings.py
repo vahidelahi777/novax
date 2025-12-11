@@ -63,6 +63,7 @@ class TelegramConfig:
     """Telegram bot configuration"""
     bot_token: str = ""
     chat_id: str = ""
+    startup_chat_id: str = ""
     enabled: bool = True
     
     @classmethod
@@ -70,6 +71,7 @@ class TelegramConfig:
         return cls(
             bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
+            startup_chat_id=os.getenv("TELEGRAM_STARTUP_CHAT_ID", ""),
             enabled=os.getenv("TELEGRAM_ENABLED", "true").lower() == "true"
         )
 

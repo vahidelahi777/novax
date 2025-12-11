@@ -34,6 +34,7 @@ class TelegramNotifier:
         self.config = config
         self.bot_token = config.bot_token
         self.chat_id = config.chat_id
+        self.startup_chat_id = config.startup_chat_id or config.chat_id
         self.enabled = config.enabled and bool(self.bot_token) and bool(self.chat_id)
         
         if not self.enabled:
@@ -45,7 +46,8 @@ class TelegramNotifier:
         self,
         text: str,
         parse_mode: str = "HTML",
-        disable_notification: bool = False
+        disable_notification: bool = False,
+        chat_id: Optional[str] = None
     ) -> bool:
         """
         Send message via Telegram Bot API
@@ -54,6 +56,7 @@ class TelegramNotifier:
             text: Message text
             parse_mode: HTML or Markdown
             disable_notification: Silent notification
+            chat_id: Override chat_id (optional)
             
         Returns:
             True if successful
@@ -64,7 +67,7 @@ class TelegramNotifier:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
         
         payload = {
-            "chat_id": self.chat_id,
+            "chat_id": chat_id or self.chat_id,
             "text": text,
             "parse_mode": parse_mode,
             "disable_notification": disable_notification
@@ -305,7 +308,14 @@ class TelegramNotifier:
 
 System is live and scanning for opportunities...
 """
-        return self._send_message(message)
+        # Send to main channel
+        result = self._send_message(message)
+        
+        # Also send to startup channel if configured
+        if self.startup_chat_id and self.startup_chat_id != self.chat_id:
+            self._send_message(message, chat_id=self.startup_chat_id)
+        
+        return result
     
     def send_price_update(
         self,
