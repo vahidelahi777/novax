@@ -263,7 +263,8 @@ class TelegramNotifier:
         if details:
             message += f"\n{details}"
         
-        return self._send_message(message, disable_notification=False)
+        # Send errors to startup channel only
+        return self._send_message(message, disable_notification=False, chat_id=self.startup_chat_id)
     
     def send_session_start(
         self,
@@ -301,21 +302,10 @@ class TelegramNotifier:
 
 <b>⏱️ Timeframes:</b> {tf_str}
 
-<b>🎯 Strategy:</b> Multi-Timeframe SMC
-<b>📈 HTF Trend:</b> 1h
-<b>🎨 Structure:</b> 15m
-<b>🎯 Entry:</b> 5m, 1m
-
 System is live and scanning for opportunities...
 """
-        # Send to main channel
-        result = self._send_message(message)
-        
-        # Also send to startup channel if configured
-        if self.startup_chat_id and self.startup_chat_id != self.chat_id:
-            self._send_message(message, chat_id=self.startup_chat_id)
-        
-        return result
+        # Send startup message to startup channel only
+        return self._send_message(message, chat_id=self.startup_chat_id)
     
     def send_price_update(
         self,
@@ -363,7 +353,7 @@ System is live and scanning for opportunities...
 
 System is now running and monitoring markets.
 """
-        return self._send_message(message)
+        return self._send_message(message, chat_id=self.startup_chat_id)
     
     def send_system_shutdown(self, reason: str = "Normal") -> bool:
         """Send system shutdown notification"""
@@ -372,7 +362,7 @@ System is now running and monitoring markets.
 
 <b>Reason:</b> {reason}
 """
-        return self._send_message(message)
+        return self._send_message(message, chat_id=self.startup_chat_id)
     
     def send_trading_session_start(
         self,
@@ -418,11 +408,6 @@ System is now running and monitoring markets.
 {price_lines}
 
 <b>Market Bias:</b> {bias_emoji} {market_bias}
-
-<b>Strategy Active:</b>
-• Multi-timeframe analysis (1h/15m/5m/1m)
-• Order Block detection
-• Supply/Demand zones monitoring
 
 Ready to catch opportunities! 🎯
 """
