@@ -126,8 +126,6 @@ class TelegramNotifier:
 <b>Signal ID:</b> <code>{signal.signal_id}</code>
 
 📝 {signal.notes or "No additional notes"}
-
-<i>Generated: {datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         
         return self._send_message(message)
@@ -232,8 +230,6 @@ class TelegramNotifier:
 
 <b>Starting Balance:</b> ${metrics.get('starting_balance', 0):,.2f}
 <b>Current Balance:</b> ${metrics.get('ending_balance', 0):,.2f}
-
-<i>Report Date: {datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         
         return self._send_message(message)
@@ -264,8 +260,6 @@ class TelegramNotifier:
         
         if details:
             message += f"\n<b>Details:</b>\n<code>{details}</code>"
-        
-        message += f"\n\n<i>{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC</i>"
         
         return self._send_message(message, disable_notification=False)
     
@@ -311,8 +305,6 @@ class TelegramNotifier:
 <b>🎯 Entry:</b> 5m, 1m
 
 System is live and scanning for opportunities...
-
-<i>Started: {datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -353,8 +345,6 @@ System is live and scanning for opportunities...
         if low_24h is not None:
             message += f"<b>24h Low:</b> {low_24h:.5f}\n"
         
-        message += f"\n<i>{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC</i>"
-        
         return self._send_message(message, disable_notification=True)
     
     def send_system_startup(self, version: str = "2.0") -> bool:
@@ -363,8 +353,6 @@ System is live and scanning for opportunities...
 🚀 <b>NOVAX V{version} STARTED</b>
 
 System is now running and monitoring markets.
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -374,8 +362,6 @@ System is now running and monitoring markets.
 🛑 <b>NOVAX STOPPED</b>
 
 <b>Reason:</b> {reason}
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -430,8 +416,6 @@ System is now running and monitoring markets.
 • Supply/Demand zones monitoring
 
 Ready to catch opportunities! 🎯
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -491,8 +475,6 @@ Ready to catch opportunities! 🎯
 • Watch for price reaction at these zones
 • Look for rejection/bounce patterns
 • Confirm with multi-timeframe analysis
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -540,8 +522,6 @@ Ready to catch opportunities! 🎯
 
 ⚠️ Significant price movement detected!
 Check charts for potential opportunities.
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
     
@@ -560,7 +540,5 @@ Check charts for potential opportunities.
 <b>{title}</b>
 
 {body}
-
-<i>{datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")} UTC</i>
 """
         return self._send_message(message)
