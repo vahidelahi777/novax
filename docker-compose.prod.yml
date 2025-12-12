@@ -52,6 +52,10 @@ services:
       TIMEFRAMES: ${TIMEFRAMES:-M15,H1,H4}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ENVIRONMENT: production
+      # Market Data API - Multi-key support for failover
+      TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:?Primary API key required}
+      TWELVE_DATA_FALLBACK_KEYS: ${TWELVE_DATA_FALLBACK_KEYS:-}
+      USE_WEBSOCKET: ${USE_WEBSOCKET:-true}
       PYTHONUNBUFFERED: 1
       MIN_OB_SCORE: ${MIN_OB_SCORE:-70.0}
       MIN_CONFLUENCE_SCORE: ${MIN_CONFLUENCE_SCORE:-70.0}
