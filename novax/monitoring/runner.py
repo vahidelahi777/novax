@@ -75,7 +75,8 @@ class ProductionRunner:
             symbols=config.symbols,
             timeframes=[Timeframe.H1, Timeframe.M15, Timeframe.M5, Timeframe.M1],
             use_websocket=config.market_data.use_websocket,
-            database=self.database  # Pass database for storing candles for ML
+            database=self.database,  # Pass database for storing candles for ML
+            fallback_api_keys=config.market_data.fallback_api_keys  # Backup API keys
         )
         logger.info("✅ Data feed configured (multi-timeframe: 1h, 15m, 5m, 1m)")
         
@@ -180,7 +181,8 @@ class ProductionRunner:
                 for symbol in self.config.symbols:
                     await self._check_for_signals(symbol)
                 
-                # Check every 5 minutes
+                # Check every 5 minutes for responsive signal generation
+                # Using cached prices and buffered data to minimize API calls
                 await asyncio.sleep(300)
                 
             except Exception as e:
@@ -385,22 +387,23 @@ class ProductionRunner:
             logger.error(f"Error generating daily summary: {e}")
     
     async def _price_alert_loop(self):
-        """Periodic price alert loop - sends price updates every 4 hours"""
+        """Periodic price alert loop - sends price updates every 8 hours"""
         logger.info("💰 Price alert loop started")
         
         while self.is_running:
             try:
-                # Wait 4 hours before next alert
-                await asyncio.sleep(4 * 3600)  # 4 hours
+                # Wait 8 hours before next alert (reduced from 4h to save credits)
+                await asyncio.sleep(8 * 3600)  # 8 hours
                 
                 if not self.is_running:
                     break
                 
                 # Send price updates for all symbols
                 for symbol in self.config.symbols:
-                    price = self.data_feed.get_current_price(symbol)
+                    # Use cached price (max 60s old) to avoid REST API calls
+                    price = self.data_feed.get_current_price(symbol, max_age_seconds=60)
                     if price:
-                        # Get 24h data from buffered candles
+                        # Get 24h data from buffered candles (no API call)
                         h1_data = self.data_feed.get_buffered_data(symbol, Timeframe.H1)
                         
                         high_24h = None
@@ -451,12 +454,15 @@ class ProductionRunner:
                 cache_stats = self.cache.get_stats()
                 logger.debug(f"Cache: {cache_stats}")
                 
-                # Check every 2 minutes
-                await asyncio.sleep(120)
+                # Log API credit usage
+                self.data_feed.credit_tracker.log_usage()
+                
+                # Check every 10 minutes (increased from 2 minutes)
+                await asyncio.sleep(600)
                 
             except Exception as e:
                 logger.error(f"Error in health check: {e}")
-                await asyncio.sleep(120)
+                await asyncio.sleep(600)
     
     async def _session_notification_loop(self):
         """Trading session notification loop"""

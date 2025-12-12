@@ -10,11 +10,13 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional, Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 import logging
 import requests
 from collections import deque
 
 from ..core.types import Timeframe
+from .credit_tracker import APICreditsTracker
 
 logger = logging.getLogger(__name__)
 
@@ -36,25 +38,49 @@ class TwelveDataFeed:
         symbols: List[str],
         timeframes: List[Timeframe],
         use_websocket: bool = True,
-        database = None
+        database = None,
+        fallback_api_keys: Optional[List[str]] = None
     ):
         """
         Args:
-            api_key: Twelve Data API key
+            api_key: Primary Twelve Data API key
             symbols: List of symbols to track (e.g., ["XAU/USD", "EUR/USD"])
             timeframes: List of timeframes to track
             use_websocket: Use WebSocket for real-time data
             database: Database instance for storing candle data
+            fallback_api_keys: List of backup API keys to use if primary fails
         """
-        self.api_key = api_key
+        # API Key Management
+        self.api_keys = [api_key]
+        if fallback_api_keys:
+            self.api_keys.extend(fallback_api_keys)
+        
+        self.current_key_index = 0
+        self.api_key = self.api_keys[0]
+        
+        logger.info(f"🔑 Initialized with {len(self.api_keys)} API key(s)")
+        
         self.symbols = symbols
         self.timeframes = timeframes
         self.use_websocket = use_websocket
         self.database = database
         
+        # API Credit Tracker per key
+        self.credit_trackers = {}
+        for idx, key in enumerate(self.api_keys):
+            self.credit_trackers[idx] = APICreditsTracker(
+                daily_limit=800,
+                cache_file=str(Path.home() / ".novax" / f"api_credits_key_{idx}.json")
+            )
+        
+        self.credit_tracker = self.credit_trackers[0]
+        
         # Data buffers
         self.candle_buffers: Dict[str, Dict[str, deque]] = {}
         self._initialize_buffers()
+        
+        # Price cache (from WebSocket) - avoid REST API calls
+        self.price_cache: Dict[str, Dict] = {}  # {symbol: {price, timestamp}}
         
         # WebSocket
         self.ws_connection = None
@@ -77,6 +103,69 @@ class TwelveDataFeed:
             for tf in self.timeframes:
                 # Keep last 500 candles
                 self.candle_buffers[symbol][tf.value] = deque(maxlen=500)
+    
+    def switch_api_key(self) -> bool:
+        """
+        Switch to next available API key
+        
+        Returns:
+            True if switched successfully, False if no more keys available
+        """
+        if len(self.api_keys) <= 1:
+            logger.warning("⚠️ No fallback API keys available")
+            return False
+        
+        # Try next key
+        old_index = self.current_key_index
+        self.current_key_index = (self.current_key_index + 1) % len(self.api_keys)
+        
+        # Check if we've cycled through all keys
+        if self.current_key_index == 0:
+            logger.error("❌ All API keys exhausted")
+            return False
+        
+        # Switch to new key
+        self.api_key = self.api_keys[self.current_key_index]
+        self.credit_tracker = self.credit_trackers[self.current_key_index]
+        
+        # Mask key for logging (show only first 8 chars)
+        masked_key = self.api_key[:8] + "..." if len(self.api_key) > 8 else "***"
+        
+        logger.info(
+            f"🔄 Switched API key: #{old_index} → #{self.current_key_index} ({masked_key})"
+        )
+        
+        # Log new key's credit status
+        self.credit_tracker.log_usage()
+        
+        return True
+    
+    def _handle_api_error(self, error_data: Dict) -> bool:
+        """
+        Handle API error and switch key if needed
+        
+        Args:
+            error_data: Error response from API
+            
+        Returns:
+            True if recovered by switching key, False otherwise
+        """
+        error_code = error_data.get("code")
+        error_msg = error_data.get("message", "")
+        
+        # Check if error is due to credit limit
+        if error_code == 429 or "credit" in error_msg.lower() or "limit" in error_msg.lower():
+            logger.warning(f"⚠️ API credit limit reached on key #{self.current_key_index}")
+            
+            # Try to switch to next key
+            if self.switch_api_key():
+                logger.info("✅ Switched to backup API key")
+                return True
+            else:
+                logger.error("❌ No more API keys available")
+                return False
+        
+        return False
     
     def register_candle_callback(self, callback: Callable):
         """
@@ -166,6 +255,15 @@ class TwelveDataFeed:
             price = float(data.get("price", 0))
             timestamp = data.get("timestamp")
             
+            # Cache price from WebSocket (FREE - no credits used)
+            self.price_cache[symbol] = {
+                "price": price,
+                "timestamp": datetime.utcnow()
+            }
+            
+            # Track WebSocket usage (free)
+            self.credit_tracker.track_websocket()
+            
             logger.debug(f"📊 {symbol}: {price} @ {timestamp}")
             
             # Notify callbacks
@@ -184,7 +282,8 @@ class TwelveDataFeed:
         interval: str,
         outputsize: int = 500,
         start_date: Optional[str] = None,
-        end_date: Optional[str] = None
+        end_date: Optional[str] = None,
+        force: bool = False
     ) -> pd.DataFrame:
         """
         Get historical candle data via REST API
@@ -195,10 +294,29 @@ class TwelveDataFeed:
             outputsize: Number of candles (max 5000)
             start_date: Start date (YYYY-MM-DD)
             end_date: End date (YYYY-MM-DD)
+            force: Force API call even if over limit (use carefully)
             
         Returns:
             DataFrame with OHLCV data
         """
+        # Check if we have buffered data first
+        if not force and symbol in self.candle_buffers and interval in self.candle_buffers[symbol]:
+            buffer = self.candle_buffers[symbol][interval]
+            if len(buffer) >= outputsize * 0.8:  # If we have 80% of requested data
+                logger.info(f"📦 Using buffered data: {symbol} {interval} ({len(buffer)} candles)")
+                df = pd.DataFrame(list(buffer)[-outputsize:])
+                return df
+        
+        # Check API credit limit before making call
+        if not force and not self.credit_tracker.can_make_call(credits_needed=4 if outputsize <= 500 else 8):
+            logger.warning(f"⚠️ API credit limit reached, using buffered data for {symbol} {interval}")
+            # Return buffered data if available
+            if symbol in self.candle_buffers and interval in self.candle_buffers[symbol]:
+                buffer = self.candle_buffers[symbol][interval]
+                if len(buffer) > 0:
+                    return pd.DataFrame(list(buffer)[-outputsize:])
+            return pd.DataFrame()
+        
         logger.info(f"📥 Fetching historical data: {symbol} {interval} (last {outputsize} candles)")
         
         url = f"{self.base_url}/time_series"
@@ -222,6 +340,23 @@ class TwelveDataFeed:
             response.raise_for_status()
             
             data = response.json()
+            
+            # Check for API errors
+            if data.get("status") == "error":
+                logger.error(f"❌ API Error: {data}")
+                
+                # Try to recover by switching key
+                if self._handle_api_error(data):
+                    # Retry with new key
+                    params["apikey"] = self.api_key
+                    response = requests.get(url, params=params, timeout=30)
+                    response.raise_for_status()
+                    data = response.json()
+                else:
+                    return pd.DataFrame()
+            
+            # Track API usage
+            self.credit_tracker.track_historical_call(outputsize)
             
             if "values" not in data:
                 logger.error(f"❌ No data returned: {data}")
@@ -311,16 +446,39 @@ class TwelveDataFeed:
         
         return df
     
-    def get_current_price(self, symbol: str) -> Optional[float]:
+    def get_current_price(self, symbol: str, max_age_seconds: int = 60, force_api: bool = False) -> Optional[float]:
         """
-        Get current market price via REST API
+        Get current market price
+        
+        Strategy:
+        1. Check WebSocket price cache first (FREE - no credits)
+        2. Fall back to REST API only if cache is stale or missing
         
         Args:
             symbol: Trading symbol
+            max_age_seconds: Maximum age of cached price in seconds
+            force_api: Force REST API call (use carefully)
             
         Returns:
             Current price or None
         """
+        # Try WebSocket cache first (FREE)
+        if not force_api and symbol in self.price_cache:
+            cached = self.price_cache[symbol]
+            age = (datetime.utcnow() - cached["timestamp"]).total_seconds()
+            
+            if age <= max_age_seconds:
+                logger.debug(f"💰 Using cached price for {symbol}: {cached['price']} ({age:.0f}s old)")
+                return cached["price"]
+        
+        # Check if we can make REST API call
+        if not force_api and not self.credit_tracker.can_make_call(credits_needed=1):
+            logger.warning(f"⚠️ API credit limit reached, using last cached price for {symbol}")
+            if symbol in self.price_cache:
+                return self.price_cache[symbol]["price"]
+            return None
+        
+        # Fall back to REST API (costs 1 credit)
         url = f"{self.base_url}/price"
         
         params = {
@@ -333,27 +491,64 @@ class TwelveDataFeed:
             response.raise_for_status()
             
             data = response.json()
+            
+            # Check for API errors
+            if data.get("status") == "error":
+                logger.error(f"❌ API Error: {data}")
+                
+                # Try to recover by switching key
+                if self._handle_api_error(data):
+                    # Retry with new key
+                    params["apikey"] = self.api_key
+                    response = requests.get(url, params=params, timeout=10)
+                    response.raise_for_status()
+                    data = response.json()
+                else:
+                    # Return cached price if available
+                    if symbol in self.price_cache:
+                        return self.price_cache[symbol]["price"]
+                    return None
+            
             price = float(data.get("price", 0))
+            
+            # Track API usage
+            self.credit_tracker.track_price_call()
+            
+            # Update cache
+            self.price_cache[symbol] = {
+                "price": price,
+                "timestamp": datetime.utcnow()
+            }
             
             return price
             
         except Exception as e:
             logger.error(f"Error fetching current price: {e}")
+            # Return cached price if available
+            if symbol in self.price_cache:
+                return self.price_cache[symbol]["price"]
             return None
     
     async def start(self):
         """Start the data feed"""
         logger.info("🚀 Starting Twelve Data feed...")
         
-        # Load initial historical data
+        # Log initial credit status
+        self.credit_tracker.log_usage()
+        
+        # Load initial historical data - use smaller outputsize to save credits
+        # We only need recent data, WebSocket will keep it updated
         for symbol in self.symbols:
             for tf in self.timeframes:
-                self.get_historical_data(symbol, tf.value)
+                # Use smaller initial load: 100 candles = 1 credit (vs 500 = 4 credits)
+                self.get_historical_data(symbol, tf.value, outputsize=100)
         
-        # Start WebSocket if enabled
+        # Start WebSocket if enabled (FREE - no credits)
         if self.use_websocket:
             self.ws_task = asyncio.create_task(self.connect_websocket())
         
+        # Log credit usage after initial load
+        self.credit_tracker.log_usage()
         logger.info("✅ Data feed started")
     
     async def stop(self):

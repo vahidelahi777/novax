@@ -101,14 +101,25 @@ class MarketDataConfig:
     """Market data feed configuration"""
     provider: str = "twelvedata"
     api_key: str = ""
+    fallback_api_keys: list = field(default_factory=list)
     use_websocket: bool = True
     cache_candles: bool = True
     
     @classmethod
     def from_env(cls) -> 'MarketDataConfig':
+        # Get primary key
+        primary_key = os.getenv("TWELVE_DATA_API_KEY") or os.getenv("DATA_API_KEY", "")
+        
+        # Get fallback keys (comma-separated)
+        fallback_keys = []
+        fallback_str = os.getenv("TWELVE_DATA_FALLBACK_KEYS", "")
+        if fallback_str:
+            fallback_keys = [k.strip() for k in fallback_str.split(",") if k.strip()]
+        
         return cls(
             provider=os.getenv("DATA_PROVIDER", "twelvedata"),
-            api_key=os.getenv("TWELVE_DATA_API_KEY") or os.getenv("DATA_API_KEY", ""),
+            api_key=primary_key,
+            fallback_api_keys=fallback_keys,
             use_websocket=os.getenv("USE_WEBSOCKET", "true").lower() == "true",
             cache_candles=os.getenv("CACHE_CANDLES", "true").lower() == "true"
         )
