@@ -1,0 +1,41 @@
+[Unit]
+Description=Novax Trading Signal Engine
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=novax
+Group=novax
+WorkingDirectory=/opt/novax
+Environment="PATH=/opt/novax/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONUNBUFFERED=1"
+EnvironmentFile=/opt/novax/.env
+
+# Main process
+ExecStart=/opt/novax/venv/bin/python -m novax.app.main
+
+# Restart policy
+Restart=always
+RestartSec=10
+StartLimitInterval=200
+StartLimitBurst=5
+
+# Resource limits
+MemoryLimit=2G
+CPUQuota=200%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=novax
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/novax/logs /opt/novax/data
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,59 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: novax-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-novax}
+      POSTGRES_USER: ${POSTGRES_USER:-novax}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novax123}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-novax}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  novax:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: novax-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-novax}:${POSTGRES_PASSWORD:-novax123}@postgres:5432/${POSTGRES_DB:-novax}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-novax}
+      POSTGRES_USER: ${POSTGRES_USER:-novax}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novax123}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      BROKER: ${BROKER:-metatrader5}
+      SYMBOL: ${SYMBOL:-XAUUSD}
+      TIMEFRAMES: ${TIMEFRAMES:-M15,H1,H4}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: 1
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    command: >
+      sh -c "
+        echo '🔧 Waiting for database...' &&
+        sleep 5 &&
+        echo '✅ Database ready' &&
+        echo '🚀 Starting Novax...' &&
+        python -m novax run
+      "
+
+volumes:
+  postgres_data:

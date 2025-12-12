@@ -1,0 +1,19 @@
+[Unit]
+Description=Novax Database Backup Service
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=novax
+Group=novax
+WorkingDirectory=/opt/novax
+EnvironmentFile=/opt/novax/.env
+
+# Backup command
+ExecStart=/opt/novax/scripts/backup_database.sh
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=novax-backup

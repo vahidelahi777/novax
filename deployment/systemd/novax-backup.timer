@@ -1,0 +1,12 @@
+[Unit]
+Description=Novax Database Backup Timer
+Requires=novax-backup.service
+
+[Timer]
+# Run daily at 2 AM
+OnCalendar=daily
+OnCalendar=02:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
