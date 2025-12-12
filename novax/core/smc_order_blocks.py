@@ -35,6 +35,17 @@ from novax.core.filters import (
     check_mitigation,
     merge_overlapping_zones
 )
+from novax.core.liquidity import (
+    get_recent_sweep,
+    check_ob_after_sweep,
+    LiquiditySweep
+)
+from novax.core.fvg import (
+    detect_fvg,
+    check_ob_fvg_alignment,
+    update_fvg_fill_status,
+    FairValueGap
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +56,12 @@ class OrderBlockConfig:
     Configuration for Order Block detection
     
     All thresholds are ATR-relative to work across instruments
+    
+    ENHANCED with optional features:
+    - ROC % impulse detection
+    - Volume spike detection
+    - Liquidity sweep detection
+    - Fair Value Gap alignment
     """
     # Displacement detection
     min_atr_multiple: float = 1.5  # Minimum displacement size
@@ -65,6 +82,29 @@ class OrderBlockConfig:
     
     # Mitigation
     allow_wick_mitigation: bool = False  # True = wick touch counts
+    
+    # ═══════════════════════════════════════════════════════════
+    # ENHANCED FEATURES (OPTIONAL)
+    # ═══════════════════════════════════════════════════════════
+    
+    # ROC % Impulse (Sonarlab-style)
+    enable_roc: bool = True  # Enable ROC calculation
+    roc_period: int = 5  # Period for ROC calculation
+    
+    # Volume Spike Detection
+    enable_volume_spike: bool = False  # Enable volume spike detection
+    volume_sma_period: int = 20  # Period for volume SMA
+    volume_spike_multiplier: float = 1.5  # Threshold (e.g., 1.5 = 150% of avg)
+    
+    # Liquidity Sweep Detection
+    enable_liquidity_sweep: bool = True  # Enable sweep detection
+    sweep_lookback: int = 50  # Lookback for sweep detection
+    equal_level_tolerance: float = 0.0005  # 0.05% tolerance for equal levels
+    
+    # Fair Value Gap Alignment
+    enable_fvg: bool = True  # Enable FVG detection and alignment
+    fvg_lookback: int = 50  # Lookback for FVG detection
+    fvg_min_gap_size: float = 0.0  # Minimum FVG size (0 = any size)
 
 
 class SMCOrderBlockDetector:
@@ -133,14 +173,17 @@ class SMCOrderBlockDetector:
         swing_high = max((s.price for s in swings if s.is_high), default=None)
         swing_low = min((s.price for s in swings if not s.is_high), default=None)
         
-        # Detect displacement
+        # Detect displacement with enhanced features
         displacement = detect_displacement(
             candles,
             swing_high=swing_high,
             swing_low=swing_low,
             atr_threshold=self.config.min_atr_multiple,
             min_consecutive=self.config.min_consecutive_candles,
-            atr_period=self.config.atr_period
+            atr_period=self.config.atr_period,
+            roc_period=self.config.roc_period if self.config.enable_roc else 5,
+            enable_volume_spike=self.config.enable_volume_spike,
+            volume_spike_multiplier=self.config.volume_spike_multiplier
         )
         
         if not displacement:
@@ -159,11 +202,32 @@ class SMCOrderBlockDetector:
             logger.debug("No opposite candle found before displacement")
             return []
         
-        # Create Order Block zone
+        # Detect liquidity sweeps (if enabled)
+        recent_sweep = None
+        if self.config.enable_liquidity_sweep:
+            recent_sweep = get_recent_sweep(
+                candles,
+                lookback=self.config.sweep_lookback
+            )
+        
+        # Detect Fair Value Gaps (if enabled)
+        fvgs = []
+        if self.config.enable_fvg:
+            fvgs = detect_fvg(
+                candles,
+                lookback=self.config.fvg_lookback,
+                min_gap_size=self.config.fvg_min_gap_size
+            )
+            # Update fill status
+            fvgs = update_fvg_fill_status(fvgs, candles)
+        
+        # Create Order Block zone with enhanced features
         ob = self._create_order_block(
             ob_candle,
             displacement,
-            candles
+            candles,
+            recent_sweep,
+            fvgs
         )
         
         if not ob:
@@ -202,19 +266,32 @@ class SMCOrderBlockDetector:
         self,
         ob_candle: Candle,
         displacement: Displacement,
-        candles: List[Candle]
+        candles: List[Candle],
+        recent_sweep: Optional[LiquiditySweep] = None,
+        fvgs: List[FairValueGap] = None
     ) -> Optional[OrderBlock]:
         """
-        Create Order Block zone from candle
+        Create Order Block zone from candle with enhanced features
+        
+        ENHANCED with:
+        - ROC % value from displacement
+        - Volume spike data from displacement
+        - Liquidity sweep detection
+        - FVG alignment detection
         
         Args:
             ob_candle: The Order Block candle
             displacement: The displacement that confirmed it
             candles: Full candle list for ATR
+            recent_sweep: Recent liquidity sweep (if any)
+            fvgs: List of detected FVGs (if enabled)
             
         Returns:
-            OrderBlock or None
+            OrderBlock with all enhanced features
         """
+        if fvgs is None:
+            fvgs = []
+        
         # Determine zone boundaries
         if self.config.use_candle_body:
             # Use candle body only
@@ -226,20 +303,59 @@ class SMCOrderBlockDetector:
             low = ob_candle.low
         
         # Determine type based on displacement
-        ob_type = "bullish" if displacement.direction == 1 else "bearish"
+        ob_type = OrderBlockType.BULLISH if displacement.direction == 1 else OrderBlockType.BEARISH
         
         # Calculate ATR for storage
         atr = calculate_atr(candles, self.config.atr_period)
         
+        # Check if OB formed after liquidity sweep
+        ob_index = len(candles) - 1  # Assuming ob_candle is recent
+        liquidity_sweep_flag = False
+        sweep_direction = None
+        
+        if recent_sweep and self.config.enable_liquidity_sweep:
+            liquidity_sweep_flag = check_ob_after_sweep(
+                ob_index,
+                recent_sweep,
+                max_candles_after_sweep=10
+            )
+            if liquidity_sweep_flag:
+                sweep_direction = recent_sweep.direction
+        
+        # Check FVG alignment
+        has_fvg_alignment = False
+        fvg_zone = None
+        
+        if fvgs and self.config.enable_fvg:
+            has_fvg_alignment, aligned_fvg = check_ob_fvg_alignment(
+                ob_type,
+                low,
+                high,
+                fvgs
+            )
+            if has_fvg_alignment and aligned_fvg:
+                fvg_zone = (aligned_fvg.gap_low, aligned_fvg.gap_high)
+        
         return OrderBlock(
             type=ob_type,
-            high=high,
-            low=low,
-            created_at=ob_candle.timestamp,
+            zone_high=high,
+            zone_low=low,
+            creation_price=ob_candle.close,
+            creation_index=ob_index,
+            creation_time=ob_candle.timestamp,
             timeframe=ob_candle.timeframe if hasattr(ob_candle, 'timeframe') else "unknown",
+            impulse_strength=displacement.atr_multiple,
+            # Enhanced features
+            roc_value=displacement.roc_percent if self.config.enable_roc else None,
+            volume_spike=displacement.volume_spike if self.config.enable_volume_spike else False,
+            volume_ratio=displacement.volume_ratio if self.config.enable_volume_spike else None,
+            liquidity_sweep=liquidity_sweep_flag,
+            sweep_direction=sweep_direction,
+            has_fvg_alignment=has_fvg_alignment,
+            fvg_zone=fvg_zone,
+            # State
             mitigated=False,
-            touch_count=0,
-            atr_multiple=displacement.atr_multiple
+            touch_count=0
         )
     
     def _update_mitigation_status(self, current_candle: Candle):

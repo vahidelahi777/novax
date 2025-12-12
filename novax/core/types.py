@@ -6,7 +6,7 @@ Enterprise-grade type safety and structured data
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import pandas as pd
 
 
@@ -143,8 +143,21 @@ class OrderBlock:
     timeframe: Timeframe
     
     # OB Quality Metrics
-    impulse_strength: float = 0.0  # Strength of the move from OB
+    impulse_strength: float = 0.0  # Strength of the move from OB (ATR multiple)
     distance_from_structure: float = 0.0  # Distance from key swing
+    
+    # Enhanced Impulse Metrics (Sonarlab-style)
+    roc_value: Optional[float] = None  # Rate of Change % for impulse
+    volume_spike: bool = False  # Was there a volume spike?
+    volume_ratio: Optional[float] = None  # Volume / SMA(volume)
+    
+    # Liquidity Context
+    liquidity_sweep: bool = False  # Formed after liquidity sweep?
+    sweep_direction: Optional[str] = None  # "buy_side" or "sell_side"
+    
+    # Fair Value Gap Alignment
+    has_fvg_alignment: bool = False  # OB aligns with FVG?
+    fvg_zone: Optional[Tuple[float, float]] = None  # FVG zone if aligned
     
     # State Management
     mitigated: bool = False

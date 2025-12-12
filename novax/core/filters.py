@@ -22,12 +22,22 @@ class OrderBlockScore:
     """
     Score breakdown for an Order Block
     
+    ENHANCED with:
+    - ROC bonus (Sonarlab-style impulse)
+    - Volume spike bonus
+    - Liquidity sweep bonus
+    - FVG alignment bonus
+    
     Attributes:
-        total: Total score (0-100)
+        total: Total score (0-110+)
         freshness: Freshness score (0-30)
         impulse: Impulse strength score (0-30)
         location: Location score (0-20)
         htf_alignment: HTF bias alignment score (0-20)
+        roc_bonus: ROC % impulse bonus (0-5)
+        volume_bonus: Volume spike bonus (0-3)
+        sweep_bonus: Liquidity sweep bonus (0-5)
+        fvg_bonus: FVG alignment bonus (0-5)
         passed: Whether OB passes minimum threshold
     """
     total: float
@@ -35,7 +45,11 @@ class OrderBlockScore:
     impulse: float
     location: float
     htf_alignment: float
-    passed: bool
+    roc_bonus: float = 0.0
+    volume_bonus: float = 0.0
+    sweep_bonus: float = 0.0
+    fvg_bonus: float = 0.0
+    passed: bool = False
 
 
 def score_order_block(
@@ -48,6 +62,12 @@ def score_order_block(
     """
     Calculate comprehensive score for an Order Block
     
+    ENHANCED with bonus features:
+    - ROC % impulse bonus (0-5 points)
+    - Volume spike bonus (0-3 points)
+    - Liquidity sweep bonus (0-5 points)
+    - FVG alignment bonus (0-5 points)
+    
     Args:
         ob: Order Block to score
         candles: Historical candles for context
@@ -56,20 +76,27 @@ def score_order_block(
         min_score: Minimum passing score
         
     Returns:
-        OrderBlockScore with breakdown
+        OrderBlockScore with breakdown (max score can exceed 100 with bonuses)
     """
     
-    # Calculate individual scores
+    # Calculate individual scores (core 4-tier system)
     freshness = _score_freshness(ob)
     impulse = _score_impulse(ob, candles)
     location = _score_location(ob, current_price, candles)
     htf = _score_htf_alignment(ob, htf_bias)
     
-    # Total score (weighted)
-    total = freshness + impulse + location + htf
+    # Calculate bonus scores (optional enhancements)
+    roc_bonus = _score_roc_bonus(ob)
+    volume_bonus = _score_volume_bonus(ob)
+    sweep_bonus = _score_liquidity_sweep_bonus(ob)
+    fvg_bonus = _score_fvg_alignment_bonus(ob)
     
-    # Determine if passes
-    passed = total >= min_score and freshness > 10
+    # Total score (core + bonuses)
+    total = freshness + impulse + location + htf + roc_bonus + volume_bonus + sweep_bonus + fvg_bonus
+    
+    # Determine if passes (core score must meet threshold)
+    core_score = freshness + impulse + location + htf
+    passed = core_score >= min_score and freshness > 10
     
     return OrderBlockScore(
         total=total,
@@ -77,6 +104,10 @@ def score_order_block(
         impulse=impulse,
         location=location,
         htf_alignment=htf,
+        roc_bonus=roc_bonus,
+        volume_bonus=volume_bonus,
+        sweep_bonus=sweep_bonus,
+        fvg_bonus=fvg_bonus,
         passed=passed
     )
 
@@ -211,6 +242,88 @@ def _score_htf_alignment(ob: OrderBlock, htf_bias: Optional[str]) -> float:
         return 20.0
     else:
         return 0.0
+
+
+# ═══════════════════════════════════════════════════════════
+# ENHANCED BONUS SCORING FUNCTIONS
+# ═══════════════════════════════════════════════════════════
+
+def _score_roc_bonus(ob: OrderBlock) -> float:
+    """
+    Bonus for strong ROC % impulse (Sonarlab-style) (max 5 points)
+    
+    Rules:
+    - ROC >= 5.0%: 5 points
+    - ROC >= 3.0%: 4 points
+    - ROC >= 2.0%: 3 points
+    - ROC >= 1.0%: 2 points
+    - ROC < 1.0%: 0 points
+    """
+    if not hasattr(ob, 'roc_value') or ob.roc_value is None:
+        return 0.0
+    
+    roc = abs(ob.roc_value)
+    
+    if roc >= 5.0:
+        return 5.0
+    elif roc >= 3.0:
+        return 4.0
+    elif roc >= 2.0:
+        return 3.0
+    elif roc >= 1.0:
+        return 2.0
+    else:
+        return 0.0
+
+
+def _score_volume_bonus(ob: OrderBlock) -> float:
+    """
+    Bonus for volume spike during OB formation (max 3 points)
+    
+    Rules:
+    - Volume spike present: 3 points
+    - No volume spike: 0 points
+    - Volume ratio >= 2.0x: +1 extra point
+    """
+    if not hasattr(ob, 'volume_spike') or not ob.volume_spike:
+        return 0.0
+    
+    base_bonus = 3.0
+    
+    # Extra point for very strong volume
+    if hasattr(ob, 'volume_ratio') and ob.volume_ratio is not None:
+        if ob.volume_ratio >= 2.0:
+            base_bonus += 1.0
+    
+    return base_bonus
+
+
+def _score_liquidity_sweep_bonus(ob: OrderBlock) -> float:
+    """
+    Bonus for OB formed after liquidity sweep (max 5 points)
+    
+    Rules:
+    - Formed after liquidity sweep: 5 points
+    - No sweep: 0 points
+    """
+    if not hasattr(ob, 'liquidity_sweep') or not ob.liquidity_sweep:
+        return 0.0
+    
+    return 5.0
+
+
+def _score_fvg_alignment_bonus(ob: OrderBlock) -> float:
+    """
+    Bonus for OB aligned with Fair Value Gap (max 5 points)
+    
+    Rules:
+    - OB aligns with FVG: 5 points
+    - No FVG alignment: 0 points
+    """
+    if not hasattr(ob, 'has_fvg_alignment') or not ob.has_fvg_alignment:
+        return 0.0
+    
+    return 5.0
 
 
 def filter_order_blocks(

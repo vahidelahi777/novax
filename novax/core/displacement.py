@@ -29,6 +29,9 @@ class Displacement:
         high: Highest point reached
         low: Lowest point reached
         broke_structure: Whether it broke previous swing
+        roc_percent: Rate of Change % (Sonarlab-style impulse metric)
+        volume_spike: Whether volume spiked during displacement
+        volume_ratio: Volume / SMA(volume) ratio
     """
     start_idx: int
     end_idx: int
@@ -39,6 +42,9 @@ class Displacement:
     high: float
     low: float
     broke_structure: bool
+    roc_percent: float = 0.0  # Rate of Change %
+    volume_spike: bool = False
+    volume_ratio: float = 1.0
 
 
 def calculate_atr(candles: List[Candle], period: int = 14) -> float:
@@ -74,13 +80,78 @@ def calculate_atr(candles: List[Candle], period: int = 14) -> float:
     return sum(true_ranges[-period:]) / period
 
 
+def calculate_roc(candles: List[Candle], period: int) -> float:
+    """
+    Calculate Rate of Change (ROC) percentage - Sonarlab style
+    
+    ROC = (close - close[n]) / close[n] * 100
+    
+    Args:
+        candles: List of candles (most recent last)
+        period: Number of candles to look back
+        
+    Returns:
+        ROC percentage (positive = bullish, negative = bearish)
+    """
+    if len(candles) < period + 1:
+        return 0.0
+    
+    current_close = candles[-1].close
+    previous_close = candles[-(period + 1)].close
+    
+    if previous_close == 0:
+        return 0.0
+    
+    roc = ((current_close - previous_close) / previous_close) * 100
+    return roc
+
+
+def calculate_volume_spike(
+    candles: List[Candle],
+    sma_period: int = 20,
+    spike_multiplier: float = 1.5
+) -> tuple[bool, float]:
+    """
+    Detect volume spike (optional feature)
+    
+    Volume spike = current volume > SMA(volume, N) × multiplier
+    
+    Args:
+        candles: List of candles (most recent last)
+        sma_period: Period for volume SMA
+        spike_multiplier: Threshold multiplier (e.g., 1.5 = 150% of average)
+        
+    Returns:
+        Tuple of (is_spike: bool, ratio: float)
+    """
+    if len(candles) < sma_period + 1:
+        return False, 1.0
+    
+    # Get recent volumes
+    volumes = [c.volume for c in candles[-sma_period:]]
+    avg_volume = sum(volumes) / len(volumes)
+    
+    if avg_volume == 0:
+        return False, 1.0
+    
+    current_volume = candles[-1].volume
+    ratio = current_volume / avg_volume
+    
+    is_spike = ratio >= spike_multiplier
+    
+    return is_spike, ratio
+
+
 def detect_displacement(
     candles: List[Candle],
     swing_high: Optional[float] = None,
     swing_low: Optional[float] = None,
     atr_threshold: float = 1.5,
     min_consecutive: int = 2,
-    atr_period: int = 14
+    atr_period: int = 14,
+    roc_period: int = 5,
+    enable_volume_spike: bool = False,
+    volume_spike_multiplier: float = 1.5
 ) -> Optional[Displacement]:
     """
     Detect displacement move from recent candles
@@ -90,6 +161,10 @@ def detect_displacement(
     2. Move >= ATR × threshold
     3. Break previous swing high/low (if provided)
     
+    ENHANCED with:
+    - ROC % calculation (Sonarlab-style impulse metric)
+    - Optional volume spike detection
+    
     Args:
         candles: List of candles (most recent last)
         swing_high: Previous swing high to break
@@ -97,6 +172,9 @@ def detect_displacement(
         atr_threshold: Minimum ATR multiple for displacement
         min_consecutive: Minimum consecutive same-direction candles
         atr_period: ATR calculation period
+        roc_period: Period for ROC calculation (default: 5)
+        enable_volume_spike: Enable volume spike detection
+        volume_spike_multiplier: Volume spike threshold (e.g., 1.5 = 150%)
         
     Returns:
         Displacement object if found, None otherwise
@@ -108,16 +186,30 @@ def detect_displacement(
     if atr == 0:
         return None
     
+    # Calculate ROC for impulse strength (Sonarlab-style)
+    roc = calculate_roc(candles, roc_period)
+    
+    # Calculate volume spike (optional)
+    volume_spike = False
+    volume_ratio = 1.0
+    if enable_volume_spike:
+        volume_spike, volume_ratio = calculate_volume_spike(
+            candles, 
+            spike_multiplier=volume_spike_multiplier
+        )
+    
     # Check for bullish displacement
     bullish_displacement = _check_bullish_displacement(
-        candles, swing_high, atr, atr_threshold, min_consecutive
+        candles, swing_high, atr, atr_threshold, min_consecutive,
+        roc, volume_spike, volume_ratio
     )
     if bullish_displacement:
         return bullish_displacement
     
     # Check for bearish displacement
     bearish_displacement = _check_bearish_displacement(
-        candles, swing_low, atr, atr_threshold, min_consecutive
+        candles, swing_low, atr, atr_threshold, min_consecutive,
+        roc, volume_spike, volume_ratio
     )
     if bearish_displacement:
         return bearish_displacement
@@ -130,9 +222,12 @@ def _check_bullish_displacement(
     swing_high: Optional[float],
     atr: float,
     atr_threshold: float,
-    min_consecutive: int
+    min_consecutive: int,
+    roc: float,
+    volume_spike: bool,
+    volume_ratio: float
 ) -> Optional[Displacement]:
-    """Check for bullish displacement"""
+    """Check for bullish displacement with enhanced metrics"""
     
     # Look for consecutive bullish candles
     consecutive = 0
@@ -183,7 +278,10 @@ def _check_bullish_displacement(
         consecutive_candles=consecutive,
         high=high_reached,
         low=min(c.low for c in candles[start_idx:end_idx+1]),
-        broke_structure=broke_structure
+        broke_structure=broke_structure,
+        roc_percent=roc if roc > 0 else 0.0,  # Only positive ROC for bullish
+        volume_spike=volume_spike,
+        volume_ratio=volume_ratio
     )
 
 
@@ -192,7 +290,10 @@ def _check_bearish_displacement(
     swing_low: Optional[float],
     atr: float,
     atr_threshold: float,
-    min_consecutive: int
+    min_consecutive: int,
+    roc: float,
+    volume_spike: bool,
+    volume_ratio: float
 ) -> Optional[Displacement]:
     """Check for bearish displacement"""
     
@@ -245,7 +346,10 @@ def _check_bearish_displacement(
         consecutive_candles=consecutive,
         high=max(c.high for c in candles[start_idx:end_idx+1]),
         low=low_reached,
-        broke_structure=broke_structure
+        broke_structure=broke_structure,
+        roc_percent=abs(roc) if roc < 0 else 0.0,  # Only negative ROC for bearish (as positive)
+        volume_spike=volume_spike,
+        volume_ratio=volume_ratio
     )
 
 
