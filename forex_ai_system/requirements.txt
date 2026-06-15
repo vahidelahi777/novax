@@ -1,0 +1,23 @@
+# Core
+MetaTrader5>=5.0.45
+pandas>=2.0.0
+numpy>=1.24.0
+pandas-ta>=0.3.14b
+smartmoneyconcepts>=0.0.12
+
+# Database
+SQLAlchemy>=2.0.0
+psycopg2-binary>=2.9.6
+alembic>=1.12.0
+
+# Scheduler
+APScheduler>=3.10.4
+
+# Notifications
+requests>=2.31.0
+
+# Config
+python-dotenv>=1.0.0
+
+# Utilities
+pytz>=2023.3

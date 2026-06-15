@@ -1,0 +1,43 @@
+version: "3.9"
+
+# ─── NOTE ──────────────────────────────────────────────────────────────────────
+# MT5 requires a Windows environment (Wine on Linux VPS).
+# The `forex_ai` service is the Python engine — it can run on Linux.
+# MT5 terminal itself must run on Windows or Wine (see README).
+# ───────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: forex_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: forex
+      POSTGRES_PASSWORD: forex
+      POSTGRES_DB: forex_ai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forex"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  forex_ai:
+    build: .
+    container_name: forex_ai_engine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: .env
+    volumes:
+      - ./logs:/app/logs
+    network_mode: host   # needed for MT5 terminal connection on same machine
+    command: python main.py
+
+volumes:
+  pgdata:
