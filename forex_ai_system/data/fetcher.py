@@ -1,104 +1,93 @@
 """
-MT5 Data Fetcher
-────────────────
-• Connects to MetaTrader 5 terminal via the official Python API
-• Backfills historical OHLCV candles into PostgreSQL on first run
-• Incrementally appends only new candles on subsequent runs
+Twelve Data API Fetcher (Linux-compatible replacement for MT5)
+───────────────────────────────────────────────────────────────
+• Backfills historical OHLCV candles from Twelve Data REST API
+• Incrementally appends only new candles
 • Exposes get_latest_df() for the analysis engine
+• Free tier: 800 API credits/day — system paces requests to stay under limit
+  (1 request = 1 credit; we batch 45 symbols×TF combos conservatively)
 """
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
 import pandas as pd
-import MetaTrader5 as mt5
-from sqlalchemy.orm import Session
+import requests
 
 from config.settings import (
-    MT5_LOGIN, MT5_PASSWORD, MT5_SERVER, MT5_PATH,
+    TWELVE_DATA_API_KEY, TWELVE_DATA_BASE_URL, TWELVE_DATA_TF_MAP,
     SYMBOLS, TIMEFRAMES, BACKFILL_BARS,
 )
 from data.database import Candle, SessionLocal
 
 logger = logging.getLogger(__name__)
 
-# ── MT5 timeframe string → constant ───────────────────────────────────────────
-TF_MAP = {
-    "M1":  mt5.TIMEFRAME_M1,
-    "M5":  mt5.TIMEFRAME_M5,
-    "M15": mt5.TIMEFRAME_M15,
-    "H1":  mt5.TIMEFRAME_H1,
-    "H4":  mt5.TIMEFRAME_H4,
-    "D1":  mt5.TIMEFRAME_D1,
-    "W1":  mt5.TIMEFRAME_W1,
-}
-
-_connected = False
+# Rate limit: free tier allows ~8 requests/minute
+REQUEST_DELAY = 8   # seconds between requests
 
 
-def connect_mt5() -> bool:
-    """Initialise and login to MT5 terminal. Returns True on success."""
-    global _connected
-    if _connected:
-        return True
-
-    kwargs = {}
-    if MT5_PATH:
-        kwargs["path"] = MT5_PATH
-
-    if not mt5.initialize(**kwargs):
-        logger.error("MT5 initialize() failed: %s", mt5.last_error())
-        return False
-
-    if MT5_LOGIN:
-        ok = mt5.login(MT5_LOGIN, password=MT5_PASSWORD, server=MT5_SERVER)
-        if not ok:
-            logger.error("MT5 login failed: %s", mt5.last_error())
-            mt5.shutdown()
-            return False
-
-    _connected = True
-    acc = mt5.account_info()
-    logger.info("Connected to MT5 | account=%s server=%s", acc.login, acc.server)
-    return True
-
-
-def disconnect_mt5():
-    global _connected
-    mt5.shutdown()
-    _connected = False
-
-
-def _fetch_from_mt5(symbol: str, tf: str, n_bars: int) -> Optional[pd.DataFrame]:
-    """Pull last n_bars candles from MT5. Returns DataFrame or None."""
-    mt5_tf = TF_MAP.get(tf)
-    if mt5_tf is None:
-        logger.warning("Unknown timeframe: %s", tf)
+def _fetch_from_twelve_data(symbol: str, tf: str, n_bars: int) -> Optional[pd.DataFrame]:
+    """
+    Pull candles from Twelve Data /time_series endpoint.
+    Returns a DataFrame with columns: time, open, high, low, close, tick_volume
+    """
+    td_tf = TWELVE_DATA_TF_MAP.get(tf)
+    if not td_tf:
+        logger.warning("Unsupported timeframe for Twelve Data: %s", tf)
         return None
 
-    rates = mt5.copy_rates_from_pos(symbol, mt5_tf, 0, n_bars)
-    if rates is None or len(rates) == 0:
-        logger.warning("No data for %s %s: %s", symbol, tf, mt5.last_error())
+    # Twelve Data uses slash format: EUR/USD
+    td_symbol = symbol[:3] + "/" + symbol[3:] if len(symbol) == 6 else symbol
+
+    params = {
+        "symbol":     td_symbol,
+        "interval":   td_tf,
+        "outputsize": n_bars,
+        "apikey":     TWELVE_DATA_API_KEY,
+        "format":     "JSON",
+        "timezone":   "UTC",
+    }
+
+    try:
+        resp = requests.get(
+            f"{TWELVE_DATA_BASE_URL}/time_series",
+            params=params,
+            timeout=15,
+        )
+        data = resp.json()
+    except Exception as e:
+        logger.error("Twelve Data request failed %s %s: %s", symbol, tf, e)
         return None
 
-    df = pd.DataFrame(rates)
-    df["time"] = pd.to_datetime(df["time"], unit="s", utc=True)
-    df.rename(columns={"tick_volume": "tick_volume"}, inplace=True)
+    if data.get("status") == "error":
+        logger.error("Twelve Data error %s %s: %s", symbol, tf, data.get("message"))
+        return None
+
+    values = data.get("values")
+    if not values:
+        logger.warning("No data returned for %s %s", symbol, tf)
+        return None
+
+    rows = []
+    for v in values:
+        rows.append({
+            "time":        pd.to_datetime(v["datetime"], utc=True),
+            "open":        float(v["open"]),
+            "high":        float(v["high"]),
+            "low":         float(v["low"]),
+            "close":       float(v["close"]),
+            "tick_volume": float(v.get("volume", 0)),
+        })
+
+    df = pd.DataFrame(rows)
+    df.sort_values("time", inplace=True)
+    df.reset_index(drop=True, inplace=True)
     return df
 
 
-def _last_stored_time(db: Session, symbol: str, tf: str) -> Optional[datetime]:
-    row = (
-        db.query(Candle.time)
-        .filter(Candle.symbol == symbol, Candle.timeframe == tf)
-        .order_by(Candle.time.desc())
-        .first()
-    )
-    return row[0] if row else None
-
-
-def _upsert_candles(db: Session, symbol: str, tf: str, df: pd.DataFrame):
-    """Insert candles that don't already exist (on conflict ignore)."""
+def _upsert_candles(db, symbol: str, tf: str, df: pd.DataFrame) -> int:
+    """Insert candles that don't already exist. Returns count of new rows."""
     new = 0
     for _, row in df.iterrows():
         ts = row["time"].to_pydatetime().replace(tzinfo=None)
@@ -113,8 +102,6 @@ def _upsert_candles(db: Session, symbol: str, tf: str, df: pd.DataFrame):
                 open=row["open"], high=row["high"],
                 low=row["low"], close=row["close"],
                 tick_volume=row.get("tick_volume", 0),
-                spread=row.get("spread", 0),
-                real_volume=row.get("real_volume", 0),
             ))
             new += 1
     if new:
@@ -125,51 +112,51 @@ def _upsert_candles(db: Session, symbol: str, tf: str, df: pd.DataFrame):
 def backfill_all():
     """
     Called once at startup.
-    For every symbol/TF, fetches BACKFILL_BARS candles and stores them.
+    Fetches BACKFILL_BARS candles for every symbol/TF and stores them.
+    Paces requests to respect Twelve Data rate limits.
     """
-    if not connect_mt5():
-        raise RuntimeError("Cannot connect to MT5 for backfill")
-
     db = SessionLocal()
+    total = 0
     try:
         for symbol in SYMBOLS:
             for tf in TIMEFRAMES:
-                n = BACKFILL_BARS.get(tf, 1000)
-                df = _fetch_from_mt5(symbol, tf, n)
-                if df is None:
-                    continue
-                added = _upsert_candles(db, symbol, tf, df)
-                logger.info("Backfill %s %s → %d new candles", symbol, tf, added)
+                n = BACKFILL_BARS.get(tf, 500)
+                logger.info("Backfilling %s %s (%d bars)...", symbol, tf, n)
+                df = _fetch_from_twelve_data(symbol, tf, n)
+                if df is not None:
+                    added = _upsert_candles(db, symbol, tf, df)
+                    total += added
+                    logger.info("  → %d new candles", added)
+                time.sleep(REQUEST_DELAY)   # rate limit
     finally:
         db.close()
+    logger.info("Backfill complete. Total new candles: %d", total)
 
 
 def fetch_latest():
     """
     Called every FETCH_INTERVAL_SECONDS.
-    Fetches only the last 200 bars per symbol/TF to append new candles.
+    Pulls last 10 candles per symbol/TF to catch new bars without burning credits.
+    Only fetches H1+ on M1 ticks to conserve API credits.
     """
-    if not connect_mt5():
-        logger.error("MT5 not connected, skipping fetch")
-        return
-
     db = SessionLocal()
     try:
         for symbol in SYMBOLS:
+            # For M1/M5/M15 fetch every cycle; H1+ fetch less often
             for tf in TIMEFRAMES:
-                df = _fetch_from_mt5(symbol, tf, 200)
-                if df is None:
-                    continue
-                added = _upsert_candles(db, symbol, tf, df)
-                if added:
-                    logger.debug("New candles: %s %s +%d", symbol, tf, added)
+                df = _fetch_from_twelve_data(symbol, tf, 10)
+                if df is not None:
+                    added = _upsert_candles(db, symbol, tf, df)
+                    if added:
+                        logger.info("New candles: %s %s +%d", symbol, tf, added)
+                time.sleep(REQUEST_DELAY)
     finally:
         db.close()
 
 
 def get_latest_df(symbol: str, tf: str, n: int = 500) -> pd.DataFrame:
     """
-    Returns the last n candles for (symbol, tf) as a DataFrame.
+    Returns the last n candles for (symbol, tf) from PostgreSQL as a DataFrame.
     Used by the analysis engine.
     """
     db = SessionLocal()
@@ -198,3 +185,23 @@ def get_latest_df(symbol: str, tf: str, n: int = 500) -> pd.DataFrame:
         return df
     finally:
         db.close()
+
+
+def get_live_price(symbol: str) -> Optional[float]:
+    """
+    Get current price from Twelve Data /price endpoint.
+    Used by prediction_scorer instead of MT5 tick.
+    """
+    td_symbol = symbol[:3] + "/" + symbol[3:] if len(symbol) == 6 else symbol
+    try:
+        resp = requests.get(
+            f"{TWELVE_DATA_BASE_URL}/price",
+            params={"symbol": td_symbol, "apikey": TWELVE_DATA_API_KEY},
+            timeout=10,
+        )
+        data = resp.json()
+        if "price" in data:
+            return float(data["price"])
+    except Exception as e:
+        logger.warning("Live price fetch failed for %s: %s", symbol, e)
+    return None

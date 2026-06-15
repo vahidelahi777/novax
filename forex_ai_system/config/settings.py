@@ -1,6 +1,5 @@
 """
-Central configuration — all values read from environment variables.
-Copy .env.example to .env and fill in your credentials.
+Central configuration — reads from environment variables (docker-compose injects these).
 """
 import os
 from dotenv import load_dotenv
@@ -8,43 +7,56 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ── Pairs & Timeframes ─────────────────────────────────────────────────────────
-SYMBOLS = [
-    "EURUSD", "GBPUSD", "USDJPY", "USDCHF",
-    "AUDUSD", "USDCAD", "NZDUSD",
-    "XAUUSD", "XAGUSD",
-]
+_symbols_env = os.getenv("SYMBOLS", "EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD,XAUUSD,XAGUSD")
+SYMBOLS = [s.strip() for s in _symbols_env.split(",")]
 
-# MT5 timeframe constants map (string → mt5 constant resolved at runtime)
 TIMEFRAMES = ["M1", "M5", "M15", "H1", "H4", "D1", "W1"]
 
-# Bars to fetch per symbol/TF on initial backfill
 BACKFILL_BARS = {
-    "M1": 5000, "M5": 5000, "M15": 5000,
-    "H1": 3000, "H4": 2000, "D1": 1000, "W1": 500,
+    "M1": 500, "M5": 500, "M15": 500,   # Twelve Data free tier limits
+    "H1": 500, "H4": 500, "D1": 500, "W1": 200,
 }
 
-# ── MT5 Connection ─────────────────────────────────────────────────────────────
-MT5_LOGIN    = int(os.getenv("MT5_LOGIN", "0"))
-MT5_PASSWORD = os.getenv("MT5_PASSWORD", "")
-MT5_SERVER   = os.getenv("MT5_SERVER", "")
-MT5_PATH     = os.getenv("MT5_PATH", "")          # e.g. C:/Program Files/MetaTrader 5/terminal64.exe
+# ── Twelve Data API (replaces MT5 on Linux) ────────────────────────────────────
+TWELVE_DATA_API_KEY = os.getenv("TWELVE_DATA_API_KEY", "d44b267100834b42b5e9f55ed7e70fd3")
+TWELVE_DATA_BASE_URL = "https://api.twelvedata.com"
 
-# ── PostgreSQL ─────────────────────────────────────────────────────────────────
+# Twelve Data timeframe string map
+TWELVE_DATA_TF_MAP = {
+    "M1": "1min", "M5": "5min", "M15": "15min",
+    "H1": "1h",   "H4": "4h",   "D1": "1day", "W1": "1week",
+}
+
+# ── PostgreSQL — uses existing novax_postgres container ───────────────────────
+_db_host = os.getenv("DATABASE_HOST", os.getenv("DB_HOST", "postgres"))
+_db_port = os.getenv("DATABASE_PORT", os.getenv("DB_PORT", "5432"))
+_db_name = os.getenv("DATABASE_NAME", os.getenv("DB_NAME", "novax"))
+_db_user = os.getenv("DATABASE_USER", os.getenv("DB_USER", "novax"))
+_db_pass = os.getenv("DATABASE_PASSWORD", os.getenv("DB_PASSWORD", "novax_secure_pass_2024"))
+
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql+psycopg2://forex:forex@localhost:5432/forex_ai"
+    f"postgresql+psycopg2://{_db_user}:{_db_pass}@{_db_host}:{_db_port}/{_db_name}"
 )
 
+# ── Redis ──────────────────────────────────────────────────────────────────────
+REDIS_HOST     = os.getenv("REDIS_HOST", "redis")
+REDIS_PORT     = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "redis123")
+
 # ── Telegram ───────────────────────────────────────────────────────────────────
-TELEGRAM_TOKEN   = os.getenv("TELEGRAM_TOKEN", "")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+TELEGRAM_TOKEN   = os.getenv("TELEGRAM_BOT_TOKEN", os.getenv("TELEGRAM_TOKEN", "8248150554:AAEzQbzlX1aTqDhfzknTU_pfaTuE7uWVm74"))
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "-1003467751115")
+
+# Trading mode: paper = signals only, live = execute real trades
+TRADING_MODE = os.getenv("MODE", "paper")   # "paper" | "live"
 
 # ── Signal thresholds ──────────────────────────────────────────────────────────
-MIN_SIGNAL_SCORE   = 65      # 0-100; below this → no signal sent
-AUTO_TRADE_SCORE   = 82      # score required to auto-execute on MT5
-RISK_PERCENT       = 1.0     # % of balance risked per trade
-MAX_OPEN_TRADES    = 5       # hard cap on concurrent trades
-MAX_DAILY_LOSS_PCT = 3.0     # halt trading if daily loss exceeds this %
+MIN_SIGNAL_SCORE   = 65
+AUTO_TRADE_SCORE   = 82
+RISK_PERCENT       = float(os.getenv("MAX_RISK_PER_TRADE", "1.0"))
+MAX_OPEN_TRADES    = 5
+MAX_DAILY_LOSS_PCT = float(os.getenv("MAX_DAILY_RISK", "3.0"))
 
 # ── Scheduler intervals (seconds) ─────────────────────────────────────────────
 FETCH_INTERVAL_SECONDS   = 60    # how often to pull new M1 candles

@@ -14,12 +14,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
-import MetaTrader5 as mt5
-
 from config.settings import SYMBOLS
 from data.database import Signal, Prediction, SessionLocal
 from notifications.telegram_bot import send_prediction_update
-from data.fetcher import connect_mt5
+from data.fetcher import get_live_price
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +25,8 @@ EXPIRY_HOURS = 48   # signals expire after this many hours if not resolved
 
 
 def _live_price(symbol: str) -> Optional[float]:
-    """Get current bid price from MT5 for a symbol."""
-    try:
-        tick = mt5.symbol_info_tick(symbol)
-        if tick:
-            return tick.bid
-    except Exception as e:
-        logger.warning("Cannot get price for %s: %s", symbol, e)
-    return None
+    """Get current price from Twelve Data API."""
+    return get_live_price(symbol)
 
 
 def _evaluate_prediction(pred: Prediction, signal: Signal,
@@ -100,9 +92,6 @@ def score_open_predictions():
     """
     Main job: iterate open predictions, update resolved ones, send Telegram updates.
     """
-    if not connect_mt5():
-        logger.warning("MT5 not connected — skipping prediction scoring")
-        return
 
     db = SessionLocal()
     try:
